@@ -1,46 +1,43 @@
-# Production Deployment Guide - DrawGuess
+# Production Deployment Guide - DrawGuess (Laravel)
 
 Follow these steps to deploy DrawGuess to a production server (Ubuntu/Linux recommended).
 
 ## 1. Prerequisites
-- PHP 8.1+ & MySQL 8.0+
-- Node.js 18+ & NPM
-- Nginx (Reverse Proxy)
+- PHP 8.3+ (with `pdo_mysql`, `mbstring`, `openssl`, `tokenizer`, `xml`, `ctype`, `json`, `bcmath`, `fileinfo`) & Composer
+- MySQL 8.0+ / MariaDB 10.6+
+- Nginx or Apache (pointing document root to `public/`)
 
-## 2. Git & Environment Setup
-Because we are using Git deployment, the `.env` file is **ignored** for security (so your passwords aren't public).
+## 2. Environment & Application Setup
+1. **Install Dependencies**:
+   ```bash
+   composer install --no-dev --optimize-autoloader
+   ```
+2. **Environment Configuration**:
+   ```bash
+   cp .env.example .env
+   php artisan key:generate
+   ```
+   Configure `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL`, and `DB_*` credentials in `.env`.
+3. **Run Migrations & Seeders**:
+   ```bash
+   php artisan migrate --force
+   php artisan db:seed --force
+   ```
+4. **Optimize Caches**:
+   ```bash
+   php artisan config:cache
+   php artisan route:cache
+   php artisan view:cache
+   ```
 
-1.  **On your local machine**:
-    *   Commit and Push your changes.
-2.  **On Hostinger Server**:
-    *   Once Git pulls the code, go to the Hostinger **File Manager**.
-    *   Create a file named `.env` in the root folder.
-    *   Copy the contents from `local .env` into it.
-3.  **Install Node Dependencies**:
-    *   Open the Hostinger **SSH Terminal**.
-    *   Navigate to your app folder.
-    *   Run: `npm install` (this installs Socket.io and other tools).
-
-## 3. Database Maintenance
-Add a Cron Job to run the cleanup script every hour:
+## 3. Scheduled Cleanup
+Register the Laravel scheduler in cron to run `drawguess:cleanup` hourly:
 ```bash
-0 * * * * php /var/www/drawguess/api/cleanup.php
+* * * * * cd /var/www/drawguess && php artisan schedule:run >> /dev/null 2>&1
 ```
 
-## 4. PM2 Setup (Keep Process Alive)
-Install PM2 globally:
-```bash
-npm install -g pm2
-```
-Start the WebSocket server:
-```bash
-pm2 start server/index.js --name drawguess-ws
-pm2 save
-pm2 startup
-```
-
-## 5. Nginx Configuration (Reverse Proxy)
-Configure Nginx to handle both PHP and WebSockets on HTTPS (Port 443).
+## 4. Nginx Configuration
+Point Nginx `root` to the Laravel `public` directory:
 
 ```nginx
 server {
@@ -56,34 +53,21 @@ server {
     ssl_certificate /path/to/fullchain.pem;
     ssl_certificate_key /path/to/privkey.pem;
 
-    root /var/www/drawguess;
-    index index.php index.html;
+    root /var/www/drawguess/public;
+    index index.php;
 
     location / {
         try_files $uri $uri/ /index.php?$query_string;
     }
 
-    # PHP Handling
     location ~ \.php$ {
-        include snippets/fastcgi-php.conf;
-        fastcgi_pass unix:/var/run/php/php8.1-fpm.sock;
+        fastcgi_pass unix:/var/run/php/php8.3-fpm.sock;
+        fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;
+        include fastcgi_params;
     }
 
-    # WebSocket / Socket.io Proxy
-    location /socket.io/ {
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header Host $host;
-
-        proxy_pass http://127.0.0.1:3001;
-
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
+    location ~ /\.(?!well-known).* {
+        deny all;
     }
 }
 ```
-
-## 6. Security Reminders
-- Ensure `APP_ROOT` is correctly set in `api/db.php`.
-- Block public access to Port 3001 using a firewall (UFW): `ufw allow 80,443`.
-- Disable `display_errors` in `api/db.php` for production by setting `ini_set('display_errors', 0)`.
