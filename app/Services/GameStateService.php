@@ -72,6 +72,10 @@ class GameStateService
      */
     public function hostSkipTurn(Player $actor): array
     {
+        if (! Setting::getBool('skip_turn_enabled', true)) {
+            throw new RuntimeException('Skip Turn is currently disabled by administrator', 403);
+        }
+
         DB::transaction(function () use ($actor): void {
             $locked = Room::query()->whereKey($actor->room_id)->lockForUpdate()->first();
             if (! $locked) {
@@ -512,11 +516,15 @@ class GameStateService
         if ($nextRoundNumber > $room->max_rounds) {
             $room->update(['status' => RoomStatus::Finished]);
 
+            $resultsDuration = max(5, min(180, Setting::getInt('results_countdown_seconds', 15)));
+            $now = now();
+
             Round::query()->create([
                 'room_id' => $room->id,
                 'round_number' => 0,
                 'status' => RoundStatus::GameOver,
-                'end_time' => null,
+                'start_time' => $now,
+                'end_time' => $now->copy()->addSeconds($resultsDuration),
             ]);
 
             return;
@@ -575,11 +583,15 @@ class GameStateService
             $locked = Room::query()->whereKey($room->id)->lockForUpdate()->firstOrFail();
             $locked->update(['status' => RoomStatus::Finished]);
 
+            $resultsDuration = max(5, min(180, Setting::getInt('results_countdown_seconds', 15)));
+            $now = now();
+
             Round::query()->create([
                 'room_id' => $locked->id,
                 'round_number' => 0,
                 'status' => RoundStatus::GameOver,
-                'end_time' => null,
+                'start_time' => $now,
+                'end_time' => $now->copy()->addSeconds($resultsDuration),
             ]);
         });
     }
@@ -647,6 +659,10 @@ class GameStateService
                 'status' => $round->status->value,
                 'drawer_id' => (int) $round->drawer_id,
                 'time_left' => $timeLeft,
+                'end_timestamp_ms' => $round->end_time ? ($round->end_time->getTimestamp() * 1000) : null,
+                'auto_return' => $round->status === RoundStatus::GameOver
+                    && $round->end_time !== null
+                    && $round->end_time->getTimestamp() <= time(),
                 'round_number' => $round->round_number,
             ];
 
@@ -721,12 +737,15 @@ class GameStateService
             'players' => $players,
             'round' => $currentRound,
             'me' => $playerId,
+            'server_time_ms' => (int) round(microtime(true) * 1000),
             'timings' => [
                 'choosing_duration' => max(5, Setting::getInt('choosing_duration', 15)),
                 'countdown_duration' => max(0, min(15, Setting::getInt('countdown_duration', 3))),
                 'round_end_duration' => max(3, Setting::getInt('round_end_duration', 8)),
                 'countdown_warning_seconds' => max(0, min(30, Setting::getInt('countdown_warning_seconds', 10))),
+                'results_countdown_seconds' => max(5, min(180, Setting::getInt('results_countdown_seconds', 15))),
             ],
+            'features' => Setting::liveFeatureConfig(),
             'gallery' => $isMatchComplete ? $this->buildGalleryPayload($roomId) : [],
         ];
     }

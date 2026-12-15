@@ -23,9 +23,11 @@ class DrawController extends Controller
     {
         try {
             $lastId = (int) $request->query('last_id', 0);
-            $strokes = $this->drawService->fetchStrokes($this->currentPlayer($request), $lastId);
+            $rawRound = $request->query('round_id');
+            $roundId = is_numeric($rawRound) ? (int) $rawRound : null;
+            $result = $this->drawService->fetchStrokesWithMeta($this->currentPlayer($request), $lastId, $roundId);
 
-            return $this->successResponse(['strokes' => $strokes]);
+            return $this->successResponse($result);
         } catch (RuntimeException $e) {
             return $this->errorResponse($e->getMessage(), $e->getCode() ?: 400);
         }
@@ -43,6 +45,7 @@ class DrawController extends Controller
                 points: $request->normalizedPoints(),
                 sequenceId: (int) ($validated['seq'] ?? 0),
                 isStart: filter_var($validated['is_start'] ?? false, FILTER_VALIDATE_BOOLEAN),
+                opId: isset($validated['op_id']) ? (string) $validated['op_id'] : null,
             );
 
             return $this->successResponse(['success' => true, 'id' => $strokeId]);
@@ -54,7 +57,9 @@ class DrawController extends Controller
     public function clear(Request $request): JsonResponse
     {
         try {
-            $strokeId = $this->drawService->recordClear($this->currentPlayer($request));
+            $rawOp = $request->input('op_id');
+            $opId = is_scalar($rawOp) ? mb_substr(trim((string) $rawOp), 0, 64) : null;
+            $strokeId = $this->drawService->recordClear($this->currentPlayer($request), $opId);
 
             return $this->successResponse(['success' => true, 'id' => $strokeId]);
         } catch (RuntimeException $e) {
@@ -65,7 +70,9 @@ class DrawController extends Controller
     public function undo(Request $request): JsonResponse
     {
         try {
-            $strokeId = $this->drawService->recordUndo($this->currentPlayer($request));
+            $rawOp = $request->input('op_id');
+            $opId = is_scalar($rawOp) ? mb_substr(trim((string) $rawOp), 0, 64) : null;
+            $strokeId = $this->drawService->recordUndo($this->currentPlayer($request), $opId);
 
             return $this->successResponse(['success' => true, 'id' => $strokeId]);
         } catch (RuntimeException $e) {
@@ -83,6 +90,7 @@ class DrawController extends Controller
                 color: $validated['color'],
                 x: (float) $validated['x'],
                 y: (float) $validated['y'],
+                opId: isset($validated['op_id']) ? (string) $validated['op_id'] : null,
             );
 
             return $this->successResponse(['success' => true, 'id' => $strokeId]);

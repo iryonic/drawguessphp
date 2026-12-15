@@ -11,10 +11,11 @@ class StoreStrokeRequest extends ApiFormRequest
     {
         return [
             'color' => ['required', 'string', 'regex:/^(?:(?:LINE|RECT|CIRC):)?#[0-9A-Fa-f]{6}$/'],
-            'size' => ['required', 'integer', 'min:1', 'max:60'],
+            'size' => ['required', 'integer', 'min:1', 'max:80'],
             'points' => ['required'],
             'seq' => ['nullable', 'integer', 'min:0'],
             'is_start' => ['nullable'],
+            'op_id' => ['nullable', 'string', 'max:64'],
         ];
     }
 

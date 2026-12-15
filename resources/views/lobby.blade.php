@@ -101,7 +101,7 @@
             display: flex;
             align-items: center;
             justify-content: center;
-            font-size: 1.65rem;
+            font-size: 2rem;
             border-radius: 1rem;
             background: #ffffff;
             cursor: pointer;
@@ -111,7 +111,7 @@
             .avatar-tile {
                 min-width: 62px;
                 min-height: 62px;
-                font-size: 1.95rem;
+                font-size: 2rem;
             }
         }
         .avatar-tile:hover { transform: translateY(-2px); border-color: #1e1e1e; }
@@ -200,7 +200,7 @@
                 <div>
                     <label for="username" class="block text-xs font-black text-ink/70 uppercase tracking-wider px-0.5 mb-1.5">Nickname</label>
                     <div class="flex items-center gap-2.5">
-                        <div id="lobby-selected-avatar-preview" class="w-12 h-12 sm:w-14 sm:h-14 shrink-0 rounded-xl border-[2.5px] border-ink bg-pop-yellow/35 shadow-[3px_3px_0px_#1e1e1e] flex items-center justify-center text-2xl sm:text-3xl select-none">
+                        <div id="lobby-selected-avatar-preview" class="w-12 h-12 sm:w-14 sm:h-14 shrink-0 rounded-xl border-[2.5px] border-ink bg-pop-yellow/35 shadow-[3px_3px_0px_#1e1e1e] flex items-center justify-center text-3xl sm:text-3xl select-none">
                             🐱
                         </div>
                         <input type="text" id="username"
@@ -318,7 +318,7 @@
                 @endif
             </div>
             @if(!empty(trim((string) ($settings['cms_footer_author'] ?? 'irfan manzoor'))))
-                <p class="text-[10px] tracking-widest font-bold uppercase text-ink/45">
+                <p class="text-[10px] tracking-widest font-bold uppercase text-ink/90">
                     {{ $settings['cms_footer_prefix'] ?? 'designed & developed by' }}
                     <a href="{{ $settings['cms_footer_url'] ?? 'https://irfanmanzoor.in' }}" class="hover:text-ink underline" target="_blank" rel="noopener">{{ $settings['cms_footer_author'] ?? 'irfan manzoor' }}</a>
                 </p>
@@ -336,25 +336,6 @@
         @include('modals.create_room')
     @endif
 
-    @if(($settings['cms_show_pwa_prompt'] ?? '1') === '1')
-        <!-- PWA Install Prompt (Hidden by default) -->
-        <div id="pwa-install-prompt" class="fixed bottom-4 left-4 right-4 md:left-auto md:right-8 md:w-96 z-[200] hidden">
-            <div class="bg-pop-yellow border-[3px] border-ink rounded-2xl p-4 sm:p-5 shadow-[8px_8px_0px_#1e1e1e] flex flex-col gap-3.5">
-                <div class="flex items-center gap-3.5">
-                    <div class="w-11 h-11 bg-white border-2 border-ink rounded-xl flex items-center justify-center text-2xl shadow-[2px_2px_0px_#1e1e1e] shrink-0">
-                        🖊️
-                    </div>
-                    <div class="flex-1 min-w-0">
-                        <h3 class="font-black text-sm uppercase tracking-tight leading-none mb-1">{{ $settings['cms_pwa_title'] ?? 'Install DrawGuess' }}</h3>
-                        <p class="text-xs font-bold text-ink/70 leading-snug">{{ $settings['cms_pwa_desc'] ?? 'Add to your home screen for instant full-screen play.' }}</p>
-                    </div>
-                    <button type="button" id="pwa-close" class="text-xl font-black text-ink/50 hover:text-ink px-1">&times;</button>
-                </div>
-                <button type="button" id="pwa-install-btn" class="w-full bg-ink text-white font-black py-2.5 rounded-xl text-xs uppercase tracking-widest hover:bg-gray-800 transition-colors">
-                    Install Now
-                </button>
-            </div>
-        </div>
-    @endif
+    @include('partials.pwa_install_prompt')
 </body>
 </html>

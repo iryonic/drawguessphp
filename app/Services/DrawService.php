@@ -6,6 +6,7 @@ use App\Enums\RoundStatus;
 use App\Models\Player;
 use App\Models\Round;
 use App\Models\Stroke;
+use Illuminate\Support\Facades\Cache;
 use RuntimeException;
 
 class DrawService
@@ -20,8 +21,13 @@ class DrawService
         array $points,
         int $sequenceId,
         bool $isStart,
+        ?string $opId = null,
     ): int {
         $round = $this->requireActiveDrawerRound($player);
+
+        if ($existingId = $this->findCachedOpStroke($round->id, $player->id, $opId)) {
+            return $existingId;
+        }
 
         $stroke = Stroke::query()->create([
             'round_id' => $round->id,
@@ -33,12 +39,18 @@ class DrawService
             'created_at' => now(),
         ]);
 
+        $this->cacheOpStroke($round->id, $player->id, $opId, $stroke->id);
+
         return $stroke->id;
     }
 
-    public function recordClear(Player $player): int
+    public function recordClear(Player $player, ?string $opId = null): int
     {
         $round = $this->requireActiveDrawerRound($player);
+
+        if ($existingId = $this->findCachedOpStroke($round->id, $player->id, $opId)) {
+            return $existingId;
+        }
 
         $stroke = Stroke::query()->create([
             'round_id' => $round->id,
@@ -50,12 +62,18 @@ class DrawService
             'created_at' => now(),
         ]);
 
+        $this->cacheOpStroke($round->id, $player->id, $opId, $stroke->id);
+
         return $stroke->id;
     }
 
-    public function recordUndo(Player $player): int
+    public function recordUndo(Player $player, ?string $opId = null): int
     {
         $round = $this->requireActiveDrawerRound($player);
+
+        if ($existingId = $this->findCachedOpStroke($round->id, $player->id, $opId)) {
+            return $existingId;
+        }
 
         $stroke = Stroke::query()->create([
             'round_id' => $round->id,
@@ -67,12 +85,18 @@ class DrawService
             'created_at' => now(),
         ]);
 
+        $this->cacheOpStroke($round->id, $player->id, $opId, $stroke->id);
+
         return $stroke->id;
     }
 
-    public function recordFill(Player $player, string $color, float $x, float $y): int
+    public function recordFill(Player $player, string $color, float $x, float $y, ?string $opId = null): int
     {
         $round = $this->requireActiveDrawerRound($player);
+
+        if ($existingId = $this->findCachedOpStroke($round->id, $player->id, $opId)) {
+            return $existingId;
+        }
 
         $stroke = Stroke::query()->create([
             'round_id' => $round->id,
@@ -84,13 +108,15 @@ class DrawService
             'created_at' => now(),
         ]);
 
+        $this->cacheOpStroke($round->id, $player->id, $opId, $stroke->id);
+
         return $stroke->id;
     }
 
     /**
-     * @return array<int, array<string, mixed>>
+     * @return array{round_id: int, strokes: array<int, array<string, mixed>>}
      */
-    public function fetchStrokes(Player $player, int $lastId): array
+    public function fetchStrokesWithMeta(Player $player, int $lastId, ?int $requestedRoundId = null): array
     {
         $round = Round::query()
             ->where('room_id', $player->room_id)
@@ -101,19 +127,62 @@ class DrawService
             throw new RuntimeException('Not drawing phase', 400);
         }
 
-        return Stroke::query()
+        if ($requestedRoundId !== null && $requestedRoundId > 0 && $requestedRoundId !== (int) $round->id) {
+            return [
+                'round_id' => (int) $round->id,
+                'strokes' => [],
+            ];
+        }
+
+        $strokes = Stroke::query()
             ->where('round_id', $round->id)
             ->where('id', '>', $lastId)
             ->orderBy('id')
-            ->get(['id', 'color', 'size', 'points', 'is_start'])
+            ->get(['id', 'color', 'size', 'points', 'sequence_id', 'is_start'])
             ->map(static fn (Stroke $stroke): array => [
                 'id' => $stroke->id,
                 'color' => $stroke->color,
                 'size' => $stroke->size,
                 'points' => $stroke->points ?? [],
+                'seq' => (int) $stroke->sequence_id,
                 'is_start' => $stroke->is_start,
             ])
             ->all();
+
+        return [
+            'round_id' => (int) $round->id,
+            'strokes' => $strokes,
+        ];
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    public function fetchStrokes(Player $player, int $lastId): array
+    {
+        return $this->fetchStrokesWithMeta($player, $lastId)['strokes'];
+    }
+
+    private function findCachedOpStroke(int $roundId, int $playerId, ?string $opId): ?int
+    {
+        $clean = trim((string) $opId);
+        if ($clean === '') {
+            return null;
+        }
+
+        $cached = Cache::get("draw:op:{$roundId}:{$playerId}:{$clean}");
+
+        return is_numeric($cached) && (int) $cached > 0 ? (int) $cached : null;
+    }
+
+    private function cacheOpStroke(int $roundId, int $playerId, ?string $opId, int $strokeId): void
+    {
+        $clean = trim((string) $opId);
+        if ($clean === '') {
+            return;
+        }
+
+        Cache::put("draw:op:{$roundId}:{$playerId}:{$clean}", $strokeId, 120);
     }
 
     private function requireActiveDrawerRound(Player $player): Round

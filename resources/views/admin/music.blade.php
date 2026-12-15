@@ -109,6 +109,78 @@
             </div>
         </div>
 
+        <!-- Result Screen Background Music Card (Exclusive, No Player Mute Control) -->
+        <div class="studio-card p-5 space-y-4 bg-pop-yellow/10">
+            <input type="hidden" name="results_music_section" value="1">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 pb-3">
+                <div>
+                    <div class="flex items-center gap-2">
+                        <span class="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-pop-pink/70 border border-ink">EXCLUSIVE PODIUM BGM</span>
+                        <h2 class="text-base font-bold">Result Screen Background Music</h2>
+                    </div>
+                    <p class="text-xs text-gray-600 font-medium mt-0.5">Plays automatically for all players on the results screen only, with no individual mute controls. Stops immediately on leave or rematch.</p>
+                </div>
+                <label class="inline-flex items-center gap-2 bg-pop-yellow/60 border-2 border-ink rounded-xl px-3 py-1.5 cursor-pointer shrink-0">
+                    <input type="checkbox" name="results_music_enabled" value="1"
+                           {{ ($settings['results_music_enabled'] ?? '1') === '1' ? 'checked' : '' }}
+                           class="w-4 h-4 accent-ink">
+                    <span class="text-xs font-bold">Enable Results Music</span>
+                </label>
+            </div>
+
+            @php
+                $rawResMusicUrl = trim((string) ($settings['results_music_url'] ?? 'assets/music/results_celebration.wav'));
+                $resMusicSrc = $rawResMusicUrl === ''
+                    ? ''
+                    : (preg_match('/^https?:\/\//i', $rawResMusicUrl) ? $rawResMusicUrl : asset(ltrim($rawResMusicUrl, '/')));
+            @endphp
+
+            @if($resMusicSrc !== '')
+                <div class="bg-white border border-gray-300 rounded-xl p-3 space-y-1.5">
+                    <div class="flex items-center justify-between text-xs font-bold">
+                        <span>Active Result Screen Track Preview</span>
+                        <span class="font-mono text-[10px] text-gray-500 truncate max-w-[260px]">{{ $rawResMusicUrl }}</span>
+                    </div>
+                    <audio controls class="w-full h-9">
+                        <source src="{{ $resMusicSrc }}">
+                    </audio>
+                </div>
+            @endif
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                    <label for="results_music_file" class="block text-xs font-bold mb-1">Upload Custom Track (MP3 / WAV / OGG)</label>
+                    <input type="file" id="results_music_file" name="results_music_file" accept=".mp3,.wav,.ogg,audio/mpeg,audio/wav,audio/ogg"
+                           class="block w-full text-xs text-gray-600 bg-white border border-gray-300 rounded-xl p-2 file:mr-3 file:py-1 file:px-2.5 file:rounded-lg file:border-2 file:border-ink file:text-xs file:font-bold file:bg-pop-pink/50 hover:file:bg-pop-pink cursor-pointer">
+                </div>
+
+                <div>
+                    <div class="flex items-center justify-between mb-1">
+                        <label for="results_music_volume" class="text-xs font-bold">Results Music Volume</label>
+                        <span id="res-music-vol-label" class="font-mono text-xs font-bold">{{ round(((float) ($settings['results_music_volume'] ?? 0.45)) * 100) }}%</span>
+                    </div>
+                    <input type="range" id="results_music_volume" name="results_music_volume" min="0" max="1" step="0.05"
+                           value="{{ old('results_music_volume', $settings['results_music_volume'] ?? '0.45') }}"
+                           oninput="document.getElementById('res-music-vol-label').textContent = Math.round(this.value * 100) + '%'"
+                           class="w-full accent-ink cursor-pointer">
+                </div>
+            </div>
+
+            <div>
+                <label for="results_music_url" class="block text-xs font-bold mb-1">Result Screen Track Path or URL</label>
+                <div class="flex gap-2">
+                    <input type="text" id="results_music_url" name="results_music_url"
+                           value="{{ old('results_music_url', $settings['results_music_url'] ?? 'assets/music/results_celebration.wav') }}"
+                           placeholder="assets/music/results_celebration.wav"
+                           class="studio-input flex-1 min-w-0 px-3 py-2 font-mono text-xs">
+                    <button type="button" onclick="document.getElementById('results_music_url').value='assets/music/results_celebration.wav'"
+                            class="px-3 py-1.5 text-xs font-bold border-2 border-ink rounded-xl bg-white hover:bg-gray-100 shrink-0">
+                        Default Track
+                    </button>
+                </div>
+            </div>
+        </div>
+
         <!-- Global SFX Controls -->
         <div class="studio-card p-5 space-y-4">
             <div class="flex items-center justify-between border-b border-gray-200 pb-3">
@@ -190,12 +262,25 @@
                                         class="studio-btn bg-white hover:bg-pop-blue px-2.5 py-1 text-[11px] font-bold flex items-center gap-1">
                                     <span>&#9654;</span> Test
                                 </button>
-                                <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border-2 border-ink bg-white cursor-pointer">
-                                    <input type="checkbox" id="cue_{{ $cueKey }}_enabled" name="sfx_cues[{{ $cueKey }}][enabled]" value="1"
-                                           {{ $cueEnabled === '1' ? 'checked' : '' }}
-                                           class="w-3.5 h-3.5 accent-ink">
-                                    <span class="text-[11px] font-bold">On</span>
-                                </label>
+                                @if($cueKey === 'chat')
+                                    @php $chatSfxModeVal = old('chat_sfx_mode', $settings['chat_sfx_mode'] ?? 'enabled'); @endphp
+                                    <select id="chat_sfx_mode" name="chat_sfx_mode"
+                                            onchange="document.getElementById('cue_chat_enabled').checked = (this.value === 'enabled')"
+                                            class="studio-input px-2 py-1 text-[11px] font-bold bg-white">
+                                        <option value="enabled" {{ $chatSfxModeVal === 'enabled' ? 'selected' : '' }}>Enabled</option>
+                                        <option value="disabled" {{ $chatSfxModeVal === 'disabled' ? 'selected' : '' }}>Disabled</option>
+                                        <option value="hidden" {{ $chatSfxModeVal === 'hidden' ? 'selected' : '' }}>Hidden</option>
+                                    </select>
+                                    <input type="checkbox" id="cue_chat_enabled" name="sfx_cues[chat][enabled]" value="1"
+                                           {{ $chatSfxModeVal === 'enabled' ? 'checked' : '' }} class="hidden">
+                                @else
+                                    <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border-2 border-ink bg-white cursor-pointer">
+                                        <input type="checkbox" id="cue_{{ $cueKey }}_enabled" name="sfx_cues[{{ $cueKey }}][enabled]" value="1"
+                                               {{ $cueEnabled === '1' ? 'checked' : '' }}
+                                               class="w-3.5 h-3.5 accent-ink">
+                                        <span class="text-[11px] font-bold">On</span>
+                                    </label>
+                                @endif
                             </div>
                         </div>
 
@@ -255,30 +340,33 @@
 
     <!-- Right Column: BGM Library & SFX Clips Library -->
     <div class="xl:col-span-5 space-y-6">
-        <!-- Saved BGM Tracks Library -->
+        <!-- Saved Music Tracks Library -->
         <div class="studio-card p-5 space-y-4">
             <div class="flex items-center justify-between border-b border-gray-200 pb-3">
                 <div>
-                    <h2 class="text-base font-bold">Saved BGM Tracks</h2>
-                    <p class="text-xs text-gray-500 font-medium">MP3 files in <span class="font-mono">public/assets/music/</span>.</p>
+                    <h2 class="text-base font-bold">Saved Music Tracks Library</h2>
+                    <p class="text-xs text-gray-500 font-medium">Audio files in <span class="font-mono">public/assets/music/</span>.</p>
                 </div>
                 <span class="font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-gray-100 border border-ink">{{ count($tracks) }} tracks</span>
             </div>
 
             @if(empty($tracks))
                 <div class="bg-paper border border-dashed border-gray-400 rounded-xl p-6 text-center text-xs text-gray-500 font-medium">
-                    No MP3 files found in <span class="font-mono">public/assets/music/</span> yet.
+                    No audio files found in <span class="font-mono">public/assets/music/</span> yet.
                 </div>
             @else
                 <div class="space-y-3 max-h-[400px] overflow-y-auto pr-1">
                     @foreach($tracks as $track)
-                        <div class="bg-paper border-2 {{ $track['is_active'] ? 'border-ink bg-pop-green/20' : 'border-gray-300' }} rounded-xl p-3 space-y-2">
-                            <div class="flex items-start justify-between gap-2">
+                        <div class="bg-paper border-2 {{ ($track['is_active'] || !empty($track['is_active_results'])) ? 'border-ink bg-pop-green/20' : 'border-gray-300' }} rounded-xl p-3 space-y-2">
+                            <div class="flex items-start justify-between gap-2 flex-wrap">
                                 <div class="min-w-0">
                                     <div class="flex items-center gap-1.5 flex-wrap">
                                         <span class="font-mono text-xs font-bold truncate max-w-[200px]" title="{{ $track['filename'] }}">{{ $track['filename'] }}</span>
                                         @if($track['is_active'])
                                             <span class="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-pop-green border border-ink">ACTIVE</span>
+                                        @endif
+                                        @if(!empty($track['is_active_results']))
+                                            <span class="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-pop-pink/70 border border-ink">RESULTS</span>
                                         @endif
                                         @if($track['is_default'])
                                             <span class="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-pop-purple/50 border border-ink">DEFAULT</span>
@@ -287,13 +375,25 @@
                                     <div class="font-mono text-[10px] text-gray-500 mt-0.5">{{ $track['size_kb'] }} KB</div>
                                 </div>
 
-                                <div class="flex items-center gap-1.5 shrink-0">
+                                <div class="flex items-center gap-1.5 flex-wrap shrink-0">
                                     @if(!$track['is_active'])
                                         <form method="POST" action="{{ route('admin.music.select') }}">
                                             @csrf
                                             <input type="hidden" name="filename" value="{{ $track['filename'] }}">
+                                            <input type="hidden" name="target" value="lobby">
                                             <button type="submit" class="studio-btn bg-pop-yellow hover:bg-amber-300 text-[11px] font-bold px-2.5 py-1">
                                                 Activate
+                                            </button>
+                                        </form>
+                                    @endif
+
+                                    @if(empty($track['is_active_results']))
+                                        <form method="POST" action="{{ route('admin.music.select') }}">
+                                            @csrf
+                                            <input type="hidden" name="filename" value="{{ $track['filename'] }}">
+                                            <input type="hidden" name="target" value="results">
+                                            <button type="submit" class="studio-btn bg-pop-pink/50 hover:bg-pop-pink text-[11px] font-bold px-2 py-1">
+                                                Set Results
                                             </button>
                                         </form>
                                     @endif
@@ -312,7 +412,7 @@
                             </div>
 
                             <audio controls preload="none" class="w-full h-8">
-                                <source src="{{ asset($track['path']) }}" type="audio/mpeg">
+                                <source src="{{ asset($track['path']) }}" type="{{ $track['mime'] ?? 'audio/mpeg' }}">
                             </audio>
                         </div>
                     @endforeach

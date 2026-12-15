@@ -136,14 +136,21 @@
                 </div>
             </div>
 
-            <div class="bg-paper border border-gray-300 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="bg-paper border border-gray-300 rounded-xl p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
                 <div>
                     <label for="countdown_warning_seconds" class="text-xs font-bold block">Final Warning Threshold (0–30s)</label>
-                    <span class="text-[11px] text-gray-500 font-medium">Highlights timer red and plays Countdown Tick SFX (`0` disables ticks).</span>
+                    <span class="text-[11px] text-gray-500 font-medium block mb-1.5">Highlights timer red and triggers warning ticks (`0` disables).</span>
+                    <input type="number" id="countdown_warning_seconds" name="countdown_warning_seconds" min="0" max="30"
+                           value="{{ old('countdown_warning_seconds', $settings['countdown_warning_seconds'] ?? '10') }}"
+                           class="studio-input w-28 px-3 py-2 font-mono text-sm font-bold tabular-nums">
                 </div>
-                <input type="number" id="countdown_warning_seconds" name="countdown_warning_seconds" min="0" max="30"
-                       value="{{ old('countdown_warning_seconds', $settings['countdown_warning_seconds'] ?? '10') }}"
-                       class="studio-input w-24 px-3 py-2 font-mono text-sm font-bold tabular-nums shrink-0">
+                <div>
+                    <label for="results_countdown_seconds" class="text-xs font-bold block">Results Auto-Return to Lobby (5–180s)</label>
+                    <span class="text-[11px] text-gray-500 font-medium block mb-1.5">Synchronized countdown shown on podium before returning all players.</span>
+                    <input type="number" id="results_countdown_seconds" name="results_countdown_seconds" min="5" max="180"
+                           value="{{ old('results_countdown_seconds', $settings['results_countdown_seconds'] ?? '15') }}"
+                           class="studio-input w-28 px-3 py-2 font-mono text-sm font-bold tabular-nums">
+                </div>
             </div>
         </div>
 
@@ -264,6 +271,7 @@ const TEMPO_PRESETS = {
         choosing_duration: 8,
         countdown_duration: 2,
         round_end_duration: 5,
+        results_countdown_seconds: 10,
         countdown_warning_seconds: 8,
         first_hint_percent: 40,
         second_hint_percent: 70,
@@ -276,6 +284,7 @@ const TEMPO_PRESETS = {
         choosing_duration: 15,
         countdown_duration: 3,
         round_end_duration: 8,
+        results_countdown_seconds: 15,
         countdown_warning_seconds: 10,
         first_hint_percent: 50,
         second_hint_percent: 75,
@@ -288,6 +297,7 @@ const TEMPO_PRESETS = {
         choosing_duration: 25,
         countdown_duration: 5,
         round_end_duration: 12,
+        results_countdown_seconds: 25,
         countdown_warning_seconds: 15,
         first_hint_percent: 55,
         second_hint_percent: 80,

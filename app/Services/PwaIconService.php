@@ -28,6 +28,7 @@ class PwaIconService
         'apple-touch-icon.png' => ['size' => 180, 'opaque' => true, 'maskable' => false, 'purpose' => 'apple-touch', 'label' => 'iOS Home Screen 180×180', 'os' => 'iOS / macOS Safari'],
         'icon-192x192.png' => ['size' => 192, 'opaque' => false, 'maskable' => false, 'purpose' => 'any', 'label' => 'Android Launcher 192×192', 'os' => 'Android Chrome'],
         'icon-192.png' => ['size' => 192, 'opaque' => false, 'maskable' => false, 'purpose' => 'any', 'label' => 'Compat Icon 192×192', 'os' => 'Legacy Manifest'],
+        'icon-256x256.png' => ['size' => 256, 'opaque' => false, 'maskable' => false, 'purpose' => 'any', 'label' => 'Windows Desktop 256×256', 'os' => 'Windows / macOS Dock'],
         'icon-384x384.png' => ['size' => 384, 'opaque' => false, 'maskable' => false, 'purpose' => 'any', 'label' => 'Splash Medium 384×384', 'os' => 'Android / ChromeOS'],
         'icon-512x512.png' => ['size' => 512, 'opaque' => false, 'maskable' => false, 'purpose' => 'any', 'label' => 'PWA Splash 512×512', 'os' => 'All OS Installers'],
         'icon-512.png' => ['size' => 512, 'opaque' => false, 'maskable' => false, 'purpose' => 'any', 'label' => 'Compat Icon 512×512', 'os' => 'Legacy Manifest'],
@@ -122,6 +123,51 @@ class PwaIconService
         }
 
         unset($src);
+
+        $this->writeIcoFile($targetDir);
+    }
+
+    /**
+     * Write a multi-size PNG-encoded favicon.ico to public/favicon.ico for desktop OS shortcuts and browsers.
+     */
+    private function writeIcoFile(string $targetDir): void
+    {
+        $files = [
+            16 => 'favicon-16x16.png',
+            32 => 'favicon-32x32.png',
+            48 => 'favicon-48x48.png',
+            256 => 'icon-256x256.png',
+        ];
+        $entries = [];
+        foreach ($files as $size => $file) {
+            $pngPath = $targetDir.'/'.$file;
+            if (! File::exists($pngPath)) {
+                continue;
+            }
+            $bytes = File::get($pngPath);
+            if ($bytes !== '') {
+                $entries[] = ['size' => $size, 'data' => $bytes];
+            }
+        }
+
+        if ($entries === []) {
+            return;
+        }
+
+        $count = count($entries);
+        $ico = pack('vvv', 0, 1, $count);
+        $offset = 6 + ($count * 16);
+        $imageData = '';
+
+        foreach ($entries as $entry) {
+            $dim = $entry['size'] >= 256 ? 0 : $entry['size'];
+            $len = strlen($entry['data']);
+            $ico .= pack('CCCCvvVV', $dim, $dim, 0, 0, 1, 32, $len, $offset);
+            $imageData .= $entry['data'];
+            $offset += $len;
+        }
+
+        File::put(public_path('favicon.ico'), $ico.$imageData);
     }
 
     /**
@@ -180,6 +226,7 @@ class PwaIconService
             ['file' => 'icon-152x152.png', 'sizes' => '152x152', 'purpose' => 'any'],
             ['file' => 'apple-touch-icon.png', 'sizes' => '180x180', 'purpose' => 'any'],
             ['file' => 'icon-192x192.png', 'sizes' => '192x192', 'purpose' => 'any'],
+            ['file' => 'icon-256x256.png', 'sizes' => '256x256', 'purpose' => 'any'],
             ['file' => 'icon-384x384.png', 'sizes' => '384x384', 'purpose' => 'any'],
             ['file' => 'icon-512x512.png', 'sizes' => '512x512', 'purpose' => 'any'],
             ['file' => 'maskable-192x192.png', 'sizes' => '192x192', 'purpose' => 'maskable'],
@@ -202,7 +249,7 @@ class PwaIconService
             : "assets/pwa/icon-192.png?v={$v}";
 
         return [
-            'id' => './',
+            'id' => $v !== '1' ? './?v='.$v : './',
             'name' => (string) ($settings['pwa_app_name'] ?? 'Draw & Guess Royale'),
             'short_name' => (string) ($settings['pwa_short_name'] ?? 'DrawGuess'),
             'description' => (string) ($settings['pwa_description'] ?? 'Real-time multiplayer drawing and guessing party game.'),

@@ -853,4 +853,134 @@ class GameLifecycleTest extends TestCase
         $this->withHeaders(['X-Player-Token' => $guesser->session_token])->postJson('/api/game/sync')->assertOk();
         $this->assertCount(2, $round->fresh()->hintIndices());
     }
+
+    public function test_stroke_idempotent_op_id_max_brush_80_and_round_scoped_fetch(): void
+    {
+        $this->seed(WordSeeder::class);
+
+        $room = Room::factory()->playing()->create();
+        $drawer = Player::factory()->for($room)->host()->create(['turn_order' => 0, 'session_token' => 'tok_ds_1']);
+        $guesser = Player::factory()->for($room)->create(['turn_order' => 1, 'session_token' => 'tok_ds_2']);
+        $room->update(['host_id' => $drawer->id]);
+
+        $round = Round::factory()->for($room)->create([
+            'drawer_id' => $drawer->id,
+            'status' => RoundStatus::Drawing,
+            'start_time' => now(),
+            'end_time' => now()->addSeconds(60),
+        ]);
+
+        // Brush sizes configured up to 80px pass validation reliably
+        $first = $this->withHeaders(['X-Player-Token' => $drawer->session_token])
+            ->postJson('/api/draw/strokes', [
+                'color' => '#111111',
+                'size' => 75,
+                'points' => [['x' => 0.1, 'y' => 0.1], ['x' => 0.5, 'y' => 0.5]],
+                'seq' => 1,
+                'is_start' => 'true',
+                'op_id' => 'r_op_1',
+            ])
+            ->assertOk();
+
+        $strokeId = $first->json('data.id');
+
+        // Retrying same op_id returns original stroke ID without duplicate rows
+        $retry = $this->withHeaders(['X-Player-Token' => $drawer->session_token])
+            ->postJson('/api/draw/strokes', [
+                'color' => '#111111',
+                'size' => 75,
+                'points' => [['x' => 0.1, 'y' => 0.1], ['x' => 0.5, 'y' => 0.5]],
+                'seq' => 1,
+                'is_start' => 'true',
+                'op_id' => 'r_op_1',
+            ])
+            ->assertOk();
+
+        $this->assertSame($strokeId, $retry->json('data.id'));
+        $this->assertSame(1, $round->strokes()->count());
+
+        // Matching round_id returns the stroke; mismatched round_id returns empty without throwing
+        $this->withHeaders(['X-Player-Token' => $guesser->session_token])
+            ->getJson("/api/draw/strokes?last_id=0&round_id={$round->id}")
+            ->assertOk()
+            ->assertJsonPath('data.round_id', $round->id)
+            ->assertJsonCount(1, 'data.strokes');
+
+        $this->withHeaders(['X-Player-Token' => $guesser->session_token])
+            ->getJson('/api/draw/strokes?last_id=0&round_id=999999')
+            ->assertOk()
+            ->assertJsonPath('data.round_id', $round->id)
+            ->assertJsonCount(0, 'data.strokes');
+    }
+
+    public function test_skip_turn_admin_disable_and_synchronized_results_return_countdown(): void
+    {
+        $this->seed(WordSeeder::class);
+
+        $room = Room::factory()->create(['max_rounds' => 1, 'round_duration' => 60]);
+        $host = Player::factory()->for($room)->host()->create(['turn_order' => 0, 'session_token' => 'tok_sr_1']);
+        $guest = Player::factory()->for($room)->create(['turn_order' => 1, 'session_token' => 'tok_sr_2']);
+        $room->update(['host_id' => $host->id]);
+
+        $this->withHeaders(['X-Player-Token' => $host->session_token])->postJson('/api/game/start')->assertOk();
+
+        // Admin disables Skip Turn -> reflected live in /api/game/sync & blocks /api/game/skip-turn
+        Setting::setValue('skip_turn_enabled', '0');
+
+        $hostSync = $this->withHeaders(['X-Player-Token' => $host->session_token])
+            ->postJson('/api/game/sync')
+            ->assertOk()
+            ->assertJsonPath('data.features.skip_turn_enabled', false);
+        $this->assertArrayHasKey('server_time_ms', $hostSync->json('data'));
+
+        $this->withHeaders(['X-Player-Token' => $host->session_token])
+            ->postJson('/api/game/skip-turn')
+            ->assertStatus(403);
+
+        // Re-enable skip turn and advance to GameOver with configured 25s return countdown
+        Setting::setValue('skip_turn_enabled', '1');
+        Setting::setValue('results_countdown_seconds', '25');
+
+        $this->withHeaders(['X-Player-Token' => $host->session_token])->postJson('/api/game/skip-turn')->assertOk(); // turn 2 choosing
+        $this->withHeaders(['X-Player-Token' => $host->session_token])->postJson('/api/game/skip-turn')->assertOk(); // GameOver
+
+        $gameOverRound = Round::query()->where('room_id', $room->id)->latest('id')->firstOrFail();
+        $this->assertSame(RoundStatus::GameOver, $gameOverRound->status);
+        $this->assertNotNull($gameOverRound->end_time);
+
+        $p1Sync = $this->withHeaders(['X-Player-Token' => $host->session_token])
+            ->postJson('/api/game/sync')
+            ->assertOk()
+            ->assertJsonPath('data.round.status', RoundStatus::GameOver->value)
+            ->assertJsonPath('data.round.auto_return', false)
+            ->assertJsonPath('data.timings.results_countdown_seconds', 25);
+
+        $p2Sync = $this->withHeaders(['X-Player-Token' => $guest->session_token])
+            ->postJson('/api/game/sync')
+            ->assertOk()
+            ->assertJsonPath('data.round.status', RoundStatus::GameOver->value)
+            ->assertJsonPath('data.round.auto_return', false);
+
+        // Both clients share exact same authoritative server deadline
+        $this->assertSame(
+            $p1Sync->json('data.round.end_timestamp_ms'),
+            $p2Sync->json('data.round.end_timestamp_ms'),
+        );
+
+        // Live duration update applies synchronously to active GameOver round
+        Round::syncActiveGameOverDeadlines(10);
+        $updatedSync = $this->withHeaders(['X-Player-Token' => $guest->session_token])->postJson('/api/game/sync')->assertOk();
+        $this->assertLessThanOrEqual(11, $updatedSync->json('data.round.time_left'));
+
+        // Once countdown reaches 0, auto_return turns true for all connected players
+        $gameOverRound->refresh()->update(['end_time' => now()->subSecond()]);
+        $this->withHeaders(['X-Player-Token' => $host->session_token])
+            ->postJson('/api/game/sync')
+            ->assertOk()
+            ->assertJsonPath('data.round.auto_return', true);
+        $this->withHeaders(['X-Player-Token' => $guest->session_token])
+            ->postJson('/api/game/sync')
+            ->assertOk()
+            ->assertJsonPath('data.round.auto_return', true);
+    }
 }

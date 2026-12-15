@@ -560,14 +560,20 @@ class AdminPanelTest extends TestCase
             ->get('/admin/customize')
             ->assertOk()
             ->assertSee('Theme &amp; Appearance Studio', false)
-            ->assertSee('Canvas Drawing Color Palette');
+            ->assertSee('Canvas Drawing Color Palette')
+            ->assertSee('contrast-status-pill', false)
+            ->assertSee('Sunset Coral');
 
         $this->actingAs($admin, 'admin')
             ->put('/admin/customize', [
                 'theme_bg_color' => '#f0fdf4',
-                'theme_bg_pattern' => 'grid',
+                'theme_bg_pattern' => 'diagonal',
+                'theme_pattern_color' => '#86efac',
+                'theme_pattern_size' => 28,
                 'theme_ink_color' => '#14532d',
                 'theme_card_bg' => '#ffffff',
+                'theme_input_bg' => '#ecfdf5',
+                'theme_avatar_selected_bg' => '#0dc240',
                 'theme_accent_yellow' => '#fde047',
                 'theme_accent_blue' => '#7dd3fc',
                 'theme_accent_pink' => '#f9a8d4',
@@ -575,12 +581,15 @@ class AdminPanelTest extends TestCase
                 'theme_accent_purple' => '#d8b4fe',
                 'theme_accent_orange' => '#fdba74',
                 'theme_font_family' => 'Space Grotesk',
+                'theme_mono_font' => 'Fira Code',
                 'theme_border_width' => 4,
                 'theme_card_radius' => 16,
+                'theme_btn_radius' => 10,
                 'theme_shadow_depth' => 6,
                 'brand_logo_url' => 'https://example.com/custom-logo.png',
                 'brand_favicon_url' => 'https://example.com/custom-favicon.png',
                 'game_palette_colors' => '#111111,#ff0055,#00cc88',
+                'game_canvas_bg' => '#fffdf5',
                 'game_min_brush_size' => 2,
                 'game_max_brush_size' => 50,
                 'game_default_brush_size' => 12,
@@ -594,26 +603,32 @@ class AdminPanelTest extends TestCase
             ->assertRedirect('/admin/customize');
 
         $this->assertSame('0', Setting::getString('game_enable_fill'));
+        $this->assertSame('0', Setting::getString('game_enable_shapes'));
+        $this->assertSame('0', Setting::getString('game_enable_clear'));
+        $this->assertSame('0', Setting::getString('game_show_confetti'));
         $this->assertSame('.custom-studio-rule { opacity: 0.9; }>', Setting::getString('custom_css'));
 
         // Public API omits custom_css while exposing safe gameplay config
         $this->getJson('/api/settings')
             ->assertOk()
             ->assertJsonMissingPath('data.settings.custom_css')
-            ->assertJsonPath('data.settings.theme_font_family', 'Space Grotesk');
+            ->assertJsonPath('data.settings.theme_font_family', 'Space Grotesk')
+            ->assertJsonPath('data.settings.theme_mono_font', 'Fira Code');
 
         // Verify live theme, presets, branding, and custom CSS on Lobby
         $this->get('/')
             ->assertOk()
             ->assertSee('#f0fdf4', false)
+            ->assertSee('#0dc240', false)
             ->assertSee('Space Grotesk', false)
+            ->assertSee('Fira Code', false)
             ->assertSee('https://example.com/custom-logo.png', false)
             ->assertSee('https://example.com/custom-favicon.png', false)
             ->assertSee('.custom-studio-rule', false)
             ->assertSee('data-val="45"', false)
             ->assertSee('data-val="10"', false);
 
-        // Verify dynamic palette, brush slider bounds, reactions, and disabled Fill tool in Game view
+        // Verify dynamic palette, brush slider bounds, reactions, and disabled tools in Game view
         $this->get('/room/abc12')
             ->assertOk()
             ->assertSee('min="2"', false)
@@ -621,10 +636,14 @@ class AdminPanelTest extends TestCase
             ->assertSee('value="12"', false)
             ->assertSee('#ff0055', false)
             ->assertSee('#00cc88', false)
+            ->assertSee('#fffdf5', false)
+            ->assertSee('"showConfetti":false', false)
             ->assertSee('data-emoji="🔥"', false)
             ->assertSee('data-emoji="🎉"', false)
             ->assertSee('useEraser()', false)
-            ->assertDontSee("setTool('fill')", false);
+            ->assertDontSee("setTool('fill')", false)
+            ->assertDontSee('data-tool="line"', false)
+            ->assertDontSee('clearCanvasAction()', false);
 
         // Reset theme back to defaults
         $this->actingAs($admin, 'admin')
@@ -632,6 +651,8 @@ class AdminPanelTest extends TestCase
             ->assertRedirect('/admin/customize');
         $this->assertSame('#fdfbf7', Setting::getString('theme_bg_color'));
         $this->assertSame('1', Setting::getString('game_enable_fill'));
+        $this->assertSame('1', Setting::getString('game_enable_shapes'));
+        $this->assertSame('1', Setting::getString('game_show_confetti'));
 
         // Test Audio & SFX behavior + track library management
         $mp3 = UploadedFile::fake()->create('custom_library_track.mp3', 64, 'audio/mpeg');
@@ -900,6 +921,109 @@ class AdminPanelTest extends TestCase
             ->assertRedirect('/admin/timing');
         $this->assertSame('3', Setting::getString('countdown_duration'));
         $this->assertSame('300', Setting::getString('max_round_duration'));
+        $this->assertSame('15', Setting::getString('results_countdown_seconds'));
+    }
+
+    public function test_admin_controls_skip_turn_chat_sfx_modes_results_music_and_lobby_countdown(): void
+    {
+        $admin = $this->createAdmin();
+
+        // Audio Studio exposes Result Screen Background Music & Chat Message Blip
+        $this->actingAs($admin, 'admin')
+            ->get('/admin/music')
+            ->assertOk()
+            ->assertSee('Result Screen Background Music')
+            ->assertSee('Chat Message Blip');
+
+        // Upload custom WAV track exclusively for Result Screen + set Chat SFX mode to hidden
+        $resTrack = UploadedFile::fake()->create('victory_party.wav', 48, 'audio/wav');
+        $this->actingAs($admin, 'admin')
+            ->post('/admin/music', [
+                'enabled' => '1',
+                'volume' => '0.3',
+                'results_music_section' => '1',
+                'results_music_enabled' => '1',
+                'results_music_volume' => '0.65',
+                'results_music_file' => $resTrack,
+                'chat_sfx_mode' => 'hidden',
+                'sfx_volume' => '0.8',
+                'sfx_enabled' => '1',
+                'sfx_cues' => [
+                    'chat' => ['url' => '', 'volume' => '0.5'],
+                ],
+            ])
+            ->assertRedirect('/admin/music');
+
+        $uploadedResUrl = Setting::getString('results_music_url');
+        $this->assertStringStartsWith('assets/music/results_', $uploadedResUrl);
+        $this->assertFileExists(public_path($uploadedResUrl));
+        $this->assertSame('hidden', Setting::getString('chat_sfx_mode'));
+        $this->assertSame('0', Setting::getString('sfx_cue_chat_enabled'));
+
+        // Clean up uploaded test file via library delete
+        $this->actingAs($admin, 'admin')
+            ->delete('/admin/music/track', ['filename' => basename($uploadedResUrl)])
+            ->assertRedirect('/admin/music');
+        $this->assertFileDoesNotExist(public_path($uploadedResUrl));
+        $this->assertSame('assets/music/results_celebration.wav', Setting::getString('results_music_url'));
+
+        // Built-in celebratory track is protected from accidental deletion
+        $this->actingAs($admin, 'admin')
+            ->delete('/admin/music/track', ['filename' => 'results_celebration.wav'])
+            ->assertRedirect('/admin/music')
+            ->assertSessionHas('error');
+        $this->assertFileExists(public_path('assets/music/results_celebration.wav'));
+
+        // Admin Settings controls skip_turn_enabled, chat_sfx_mode, results_music_enabled & results_countdown_seconds
+        $settingsPayload = array_merge(Setting::defaults(), [
+            'chat_sfx_mode' => 'disabled',
+            'results_countdown_seconds' => 30,
+        ]);
+        unset($settingsPayload['skip_turn_enabled'], $settingsPayload['results_music_enabled']);
+
+        $this->actingAs($admin, 'admin')
+            ->put('/admin/settings', $settingsPayload)
+            ->assertRedirect('/admin/settings');
+
+        $this->assertSame('0', Setting::getString('skip_turn_enabled'));
+        $this->assertSame('0', Setting::getString('results_music_enabled'));
+        $this->assertSame('disabled', Setting::getString('chat_sfx_mode'));
+        $this->assertSame('0', Setting::getString('sfx_cue_chat_enabled'));
+        $this->assertSame('30', Setting::getString('results_countdown_seconds'));
+
+        // Timing Studio can also adjust results countdown duration cleanly
+        $this->actingAs($admin, 'admin')
+            ->put('/admin/timing', [
+                'default_round_duration' => 60,
+                'min_round_duration' => 15,
+                'max_round_duration' => 300,
+                'choosing_duration' => 15,
+                'countdown_duration' => 3,
+                'round_end_duration' => 8,
+                'results_countdown_seconds' => 45,
+                'countdown_warning_seconds' => 10,
+                'hints_enabled' => '1',
+                'first_hint_percent' => 50,
+                'second_hint_percent' => 75,
+                'close_guess_hints_enabled' => '1',
+                'close_guess_cooldown_seconds' => 10,
+                'player_timeout_seconds' => 90,
+                'active_guesser_window_seconds' => 35,
+                'stale_player_purge_seconds' => 180,
+                'cleanup_player_minutes' => 30,
+                'cleanup_empty_room_hours' => 1,
+                'cleanup_old_room_hours' => 24,
+            ])
+            ->assertRedirect('/admin/timing');
+
+        $this->assertSame('45', Setting::getString('results_countdown_seconds'));
+
+        // Reset restores defaults cleanly
+        $this->actingAs($admin, 'admin')->post('/admin/settings/reset')->assertRedirect('/admin/settings');
+        $this->assertSame('1', Setting::getString('skip_turn_enabled'));
+        $this->assertSame('enabled', Setting::getString('chat_sfx_mode'));
+        $this->assertSame('1', Setting::getString('results_music_enabled'));
+        $this->assertSame('15', Setting::getString('results_countdown_seconds'));
     }
 
     public function test_admin_pwa_management_uploads_app_icon_and_generates_cross_os_sizes(): void
@@ -912,10 +1036,14 @@ class AdminPanelTest extends TestCase
 
         $pwaDir = public_path('assets/pwa');
         $manifestFile = public_path('manifest.json');
+        $icoFile = public_path('favicon.ico');
         $backupDir = sys_get_temp_dir().DIRECTORY_SEPARATOR.'dg_pwa_backup_'.uniqid();
         File::copyDirectory($pwaDir, $backupDir);
         $manifestBackup = File::exists($manifestFile)
             ? File::get($manifestFile)
+            : null;
+        $icoBackup = File::exists($icoFile)
+            ? File::get($icoFile)
             : null;
 
         try {
@@ -959,6 +1087,7 @@ class AdminPanelTest extends TestCase
                 'icon-152x152.png' => [152, 152],
                 'apple-touch-icon.png' => [180, 180],
                 'icon-192x192.png' => [192, 192],
+                'icon-256x256.png' => [256, 256],
                 'icon-512x512.png' => [512, 512],
                 'maskable-192x192.png' => [192, 192],
                 'maskable-512x512.png' => [512, 512],
@@ -970,14 +1099,19 @@ class AdminPanelTest extends TestCase
                 $this->assertSame([$w, $h], [$dims[0], $dims[1]], "Expected {$w}x{$h} for {$file}");
             }
 
-            // Dynamic manifest reflects uploaded app identity & maskable + any icons
+            $this->assertFileExists($icoFile);
+            $this->assertGreaterThan(100, File::size($icoFile));
+
+            // Dynamic manifest reflects uploaded app identity & maskable + any icons with no-store caching
             $manifestRes = $this->get('/manifest.webmanifest')
                 ->assertOk()
+                ->assertHeader('Pragma', 'no-cache')
                 ->assertJsonPath('name', 'Sketch Royale')
                 ->assertJsonPath('short_name', 'Sketch')
                 ->assertJsonPath('orientation', 'any');
 
             $icons = collect($manifestRes->json('icons'));
+            $this->assertTrue($icons->contains(fn (array $i): bool => $i['sizes'] === '256x256' && $i['purpose'] === 'any'));
             $this->assertTrue($icons->contains(fn (array $i): bool => $i['sizes'] === '512x512' && $i['purpose'] === 'maskable'));
             $this->assertTrue($icons->contains(fn (array $i): bool => $i['sizes'] === '180x180' && $i['purpose'] === 'any'));
 
@@ -995,6 +1129,9 @@ class AdminPanelTest extends TestCase
             File::deleteDirectory($backupDir);
             if ($manifestBackup !== null) {
                 File::put($manifestFile, $manifestBackup);
+            }
+            if ($icoBackup !== null) {
+                File::put($icoFile, $icoBackup);
             }
         }
     }

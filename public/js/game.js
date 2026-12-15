@@ -102,23 +102,35 @@ const tabBtns = {
 
 // Game State Object
 let processedMsgIds = new Set();
+let seenStrokeIds = new Set();
 let unreadChatCount = 0;
 const INITIAL_BRUSH_COLOR = (window.GAME_CONFIG && window.GAME_CONFIG.defaultColor) ? window.GAME_CONFIG.defaultColor : '#000000';
 const INITIAL_BRUSH_SIZE = (window.GAME_CONFIG && window.GAME_CONFIG.defaultBrushSize) ? Number(window.GAME_CONFIG.defaultBrushSize) : 5;
+const INITIAL_CANVAS_BG = (window.GAME_CONFIG && window.GAME_CONFIG.canvasBg) ? window.GAME_CONFIG.canvasBg : '#ffffff';
+const GAME_SHOW_CONFETTI = !window.GAME_CONFIG || window.GAME_CONFIG.showConfetti !== false;
+const GAME_ALLOW_DOWNLOAD = !window.GAME_CONFIG || window.GAME_CONFIG.enableDownload !== false;
+let skipTurnEnabled = !window.GAME_CONFIG || window.GAME_CONFIG.skipTurnEnabled !== false;
 let lastDrawingPaletteColor = INITIAL_BRUSH_COLOR;
 let isEraserActive = false;
+let serverClockOffsetMs = 0;
+let resultsEndTimestampMs = 0;
+let resultsCountdownInterval = null;
+let isReturningToLobby = false;
 let gameState = {
     status: 'lobby',
     roundId: 0,
     lastStrokeId: 0,
     lastMsgId: 0,
     isDrawer: false,
+    drawerName: '',
+    currentWord: '',
     color: INITIAL_BRUSH_COLOR,
     size: INITIAL_BRUSH_SIZE,
     myTurn: false,
     endTime: 0,
+    endTimestampMs: 0,
     totalTime: 60,
-    tool: 'pen'   // 'pen' | 'fill'
+    tool: 'pen'   // 'pen' | 'fill' | 'line' | 'rect' | 'circle'
 };
 
 function getScaledWidth(rawSize, logicalWidth) {
@@ -156,6 +168,13 @@ function updatePersist() {
 // Drawing State
 let painting = false;
 let pointsBuffer = [];
+let outboundDrawQueue = [];
+let isFlushingDrawQueue = false;
+let drawRetryTimer = null;
+let isSyncingDraw = false;
+let pendingSyncDraw = false;
+let hasSyncedCurrentRoundStrokes = false;
+let lastTouchTimestamp = 0;
 let lastPos = { x: 0, y: 0 };
 let strokeHistory = [];
 let lastSendTime = 0;
@@ -163,6 +182,7 @@ let timerInterval = null;
 let isFirstBatchOfStroke = true;
 let strokeSeq = 0;
 let hasLoadedInitialChat = false;
+let initialChatPromise = null;
 
 // Geometric Shape & Shortcut Constants
 const SHAPE_TOOL_PREFIX = { line: 'LINE', rect: 'RECT', circle: 'CIRC' };
@@ -221,15 +241,31 @@ function replayStrokeListToCanvas(targetCanvas, list, compositeWhite = false) {
 
     if (compositeWhite) {
         targetCtx.globalCompositeOperation = 'destination-over';
-        targetCtx.fillStyle = '#ffffff';
+        targetCtx.fillStyle = INITIAL_CANVAS_BG;
         targetCtx.fillRect(0, 0, logicalW, logicalH);
     }
     targetCtx.restore();
 }
 
+function clearCanvasPixels() {
+    if (!ctx || !canvas) return;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.restore();
+}
+
 function replayStrokeHistory() {
     if (!ctx || !canvas) return;
     replayStrokeListToCanvas(canvas, strokeHistory, false);
+    if (painting && !SHAPE_TOOL_PREFIX[gameState.tool] && pointsBuffer.length > 0) {
+        drawStrokeBatch({
+            color: gameState.color,
+            size: gameState.size,
+            points: pointsBuffer,
+            is_start: isFirstBatchOfStroke
+        });
+    }
 }
 
 // --- Initialization ---
@@ -268,7 +304,83 @@ function resizeCanvas() {
     }
 }
 
-window.addEventListener('resize', resizeCanvas);
+let mobileBaselineHeight = window.innerHeight || document.documentElement.clientHeight || 0;
+let mobileKbResizeRaf = null;
+
+function updateMobileKeyboardState() {
+    const isMobile = window.innerWidth < MOBILE_BREAKPOINT;
+    const vv = window.visualViewport;
+    const visibleH = vv ? vv.height : window.innerHeight;
+    const activeId = document.activeElement ? document.activeElement.id : '';
+    const inputFocused = activeId === 'chat-input-mobile' || activeId === 'chat-input';
+
+    if (!isMobile) {
+        document.body.classList.remove('mobile-kb-open');
+        document.body.style.height = '';
+        document.body.style.top = '';
+        return;
+    }
+
+    if (!inputFocused && (mobileBaselineHeight === 0 || visibleH > mobileBaselineHeight || Math.abs(mobileBaselineHeight - visibleH) < 40)) {
+        mobileBaselineHeight = visibleH;
+    }
+
+    const shrunkByKeyboard = (mobileBaselineHeight - visibleH) > 120;
+    const kbOpen = shrunkByKeyboard || inputFocused;
+
+    document.body.classList.toggle('mobile-kb-open', kbOpen);
+
+    if (kbOpen) {
+        document.body.style.height = Math.round(visibleH) + 'px';
+        document.body.style.top = vv ? Math.round(vv.offsetTop) + 'px' : '0px';
+        window.scrollTo(0, 0);
+    } else {
+        document.body.style.height = '';
+        document.body.style.top = '';
+    }
+
+    if (mobileKbResizeRaf) cancelAnimationFrame(mobileKbResizeRaf);
+    mobileKbResizeRaf = requestAnimationFrame(() => {
+        resizeCanvas();
+        const chatMobile = getEl('chat-box-mobile');
+        if (chatMobile && kbOpen) {
+            chatMobile.scrollTop = 0;
+        }
+    });
+}
+
+function dismissMobileKeyboard() {
+    getEl('chat-input-mobile')?.blur();
+    updateMobileKeyboardState();
+}
+
+window.addEventListener('resize', () => {
+    resizeCanvas();
+    updateMobileKeyboardState();
+});
+window.addEventListener('orientationchange', () => {
+    mobileBaselineHeight = 0;
+    setTimeout(updateMobileKeyboardState, 300);
+});
+if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', updateMobileKeyboardState);
+    window.visualViewport.addEventListener('scroll', () => {
+        if (document.body.classList.contains('mobile-kb-open')) {
+            updateMobileKeyboardState();
+        }
+    });
+}
+const mobileChatInputEl = getEl('chat-input-mobile');
+if (mobileChatInputEl) {
+    mobileChatInputEl.addEventListener('focus', () => {
+        updateMobileKeyboardState();
+        setTimeout(updateMobileKeyboardState, 220);
+    });
+    mobileChatInputEl.addEventListener('blur', () => {
+        setTimeout(updateMobileKeyboardState, 120);
+    });
+}
+
 if (canvas) {
     setTimeout(resizeCanvas, 150);
     const wrapperEl = document.querySelector('.canvas-wrapper');
@@ -281,25 +393,55 @@ if (canvas) {
         ro.observe(wrapperEl);
     }
     
-    // Bind Drawing Events
-    canvas.addEventListener('mousedown', startDraw);
-    canvas.addEventListener('mousemove', draw);
-    canvas.addEventListener('mouseup', endDraw);
-    canvas.addEventListener('mouseleave', endDraw);
+    // Bind Drawing Events (guard against touch->mouse synthesis and off-canvas releases)
+    canvas.addEventListener('mousedown', (e) => {
+        if (Date.now() - lastTouchTimestamp < 600) return;
+        startDraw(e);
+    });
+    canvas.addEventListener('mousemove', (e) => {
+        if (Date.now() - lastTouchTimestamp < 600) return;
+        draw(e);
+    });
+    window.addEventListener('mousemove', (e) => {
+        if (!painting || e.target === canvas || Date.now() - lastTouchTimestamp < 600) return;
+        draw(e);
+    });
+    canvas.addEventListener('mouseup', () => {
+        if (Date.now() - lastTouchTimestamp < 600) return;
+        endDraw();
+    });
+    window.addEventListener('mouseup', () => {
+        if (painting) endDraw();
+    });
+    window.addEventListener('blur', () => {
+        if (painting) endDraw();
+    });
 
-    canvas.addEventListener('touchstart', (e) => { 
-        if (gameState.myTurn) e.preventDefault(); 
+    canvas.addEventListener('touchstart', (e) => {
+        lastTouchTimestamp = Date.now();
+        if (document.activeElement && document.activeElement.id === 'chat-input-mobile') {
+            document.activeElement.blur();
+        }
+        if (gameState.myTurn) e.preventDefault();
         const touch = e.touches[0];
-        startDraw({ clientX: touch.clientX, clientY: touch.clientY }); 
+        if (touch) startDraw({ clientX: touch.clientX, clientY: touch.clientY });
     }, { passive: false });
 
-    canvas.addEventListener('touchmove', (e) => { 
-        if (gameState.myTurn) e.preventDefault(); 
+    canvas.addEventListener('touchmove', (e) => {
+        lastTouchTimestamp = Date.now();
+        if (gameState.myTurn) e.preventDefault();
         const touch = e.touches[0];
-        draw({ clientX: touch.clientX, clientY: touch.clientY }); 
+        if (touch) draw({ clientX: touch.clientX, clientY: touch.clientY });
     }, { passive: false });
 
-    canvas.addEventListener('touchend', endDraw);
+    canvas.addEventListener('touchend', () => {
+        lastTouchTimestamp = Date.now();
+        endDraw();
+    });
+    canvas.addEventListener('touchcancel', () => {
+        lastTouchTimestamp = Date.now();
+        endDraw();
+    });
 }
 
 // (Polling and engine start moved to bottom)
@@ -323,18 +465,20 @@ function updateLocalTimer() {
         return;
     }
 
-    const now = Date.now() / 1000;
-    let left = gameState.endTime > 0 ? Math.max(0, Math.ceil(gameState.endTime - now)) : 0;
+    const serverNowMs = Date.now() + serverClockOffsetMs;
+    const now = serverNowMs / 1000;
+    const deadlineSec = gameState.endTimestampMs > 0 ? (gameState.endTimestampMs / 1000) : gameState.endTime;
+    let left = deadlineSec > 0 ? Math.max(0, Math.ceil(deadlineSec - now)) : 0;
     const timings = gameState.timings || {};
     const warnSec = timings.countdown_warning_seconds !== undefined ? Number(timings.countdown_warning_seconds) : 10;
 
     if (ui.timer) {
         ui.timer.innerText = left;
-        if (warnSec > 0 && left <= warnSec && left > 0) {
+        if (warnSec > 0 && left <= warnSec && left > 0 && gameState.status === 'drawing') {
             ui.timer.classList.add('text-red-600');
-            if (gameState.status === 'drawing') {
-                try { sfx.play('tick'); } catch (e) { }
-            }
+            try { sfx.play('tick'); } catch (e) { }
+        } else if (warnSec > 0 && left <= warnSec && left > 0) {
+            ui.timer.classList.add('text-red-600');
         } else {
             ui.timer.classList.remove('text-red-600');
         }
@@ -345,12 +489,18 @@ function updateLocalTimer() {
         if (countdownSpan) countdownSpan.textContent = left + 's';
     }
 
+    if (gameState.status === 'finished' || gameState.status === 'game_over') {
+        updateResultsCountdownUI();
+    }
+
     if (ui.timerProgress) {
         let total = gameState.totalTime || 60;
         if (gameState.status === 'choosing') total = Math.max(5, Number(timings.choosing_duration || 15));
         if (gameState.status === 'countdown') total = Math.max(1, Number(timings.countdown_duration || 3));
         if (gameState.status === 'ended') total = Math.max(3, Number(timings.round_end_duration || 8));
-        if (gameState.status === 'game_over') total = 15;
+        if (gameState.status === 'game_over' || gameState.status === 'finished') {
+            total = Math.max(5, Number(timings.results_countdown_seconds || 15));
+        }
 
         const pct = Math.min(1, Math.max(0, left / total));
         const offset = 100 - (pct * 100);
@@ -360,11 +510,14 @@ function updateLocalTimer() {
 
 function getNormalizedPos(evt) {
     const rect = canvas.getBoundingClientRect();
-    // Use clientX/Y which are relative to the viewport, same as rect.
-    // Use rect.width/height (displayed size) for normalization.
+    if (!rect || rect.width <= 0 || rect.height <= 0) {
+        return { x: 0.5, y: 0.5 };
+    }
+    const nx = (evt.clientX - rect.left) / rect.width;
+    const ny = (evt.clientY - rect.top) / rect.height;
     return {
-        x: (evt.clientX - rect.left) / rect.width,
-        y: (evt.clientY - rect.top) / rect.height
+        x: Math.max(0, Math.min(1, Number.isFinite(nx) ? nx : 0.5)),
+        y: Math.max(0, Math.min(1, Number.isFinite(ny) ? ny : 0.5))
     };
 }
 
@@ -396,6 +549,7 @@ function startDraw(e) {
     lastPos = pos;
     pointsBuffer = [lastPos];
     isFirstBatchOfStroke = true;
+    lastSendTime = Date.now();
     drawDot(lastPos.x, lastPos.y, gameState.color, gameState.size);
 }
 
@@ -557,10 +711,10 @@ function draw(e) {
     lastPos = pos;
     pointsBuffer.push(pos);
 
-    // Throttle for server sync
+    // Flush stream promptly over strict FIFO outbox so guessers receive every segment in order
     const now = Date.now();
-    if (pointsBuffer.length > 15 || (now - lastSendTime > 200)) {
-        sendStrokes();
+    if (pointsBuffer.length >= 12 || (now - lastSendTime >= 110)) {
+        flushPenBuffer(false);
         lastSendTime = now;
     }
 }
@@ -581,6 +735,8 @@ function endDraw() {
         shapeStartPos = null;
         shapeCurrentPos = null;
 
+        flushPenBuffer(true);
+
         const batch = {
             color: shapeColor,
             size: gameState.size,
@@ -589,96 +745,165 @@ function endDraw() {
         };
         drawShapeOnContext(ctx, canvas, shapeKind, gameState.color, gameState.size, pts);
         strokeHistory.push(batch);
-        sendShapeBatch(batch);
+        enqueueDrawOp('api/draw/strokes', {
+            color: batch.color,
+            size: batch.size,
+            points: JSON.stringify(batch.points),
+            seq: ++strokeSeq,
+            is_start: 'true'
+        }, gameState.roundId);
         return;
     }
 
-    sendStrokes();
+    flushPenBuffer(true);
 }
 
-async function sendShapeBatch(batch) {
+function enqueueDrawOp(endpoint, payload, targetRoundId) {
+    if (!targetRoundId || targetRoundId <= 0) return;
+    const opId = `${targetRoundId}_${++strokeSeq}_${Math.random().toString(36).slice(2, 8)}`;
+    outboundDrawQueue.push({
+        endpoint,
+        payload,
+        roundId: targetRoundId,
+        opId,
+        attempts: 0
+    });
+    flushOutboundDrawQueue();
+}
+
+async function flushOutboundDrawQueue() {
+    if (isFlushingDrawQueue) return;
+    isFlushingDrawQueue = true;
+
+    if (drawRetryTimer) {
+        clearTimeout(drawRetryTimer);
+        drawRetryTimer = null;
+    }
+
     try {
-        const res = await fetch(`${APP_ROOT}api/draw/strokes`, {
-            method: 'POST',
-            headers: apiHeaders({ 'Content-Type': 'application/x-www-form-urlencoded' }),
-            body: new URLSearchParams({
-                color: batch.color,
-                size: batch.size,
-                points: JSON.stringify(batch.points),
-                seq: ++strokeSeq,
-                is_start: 'true'
-            })
-        }).then(r => r.json());
-        handleFetchResult(true);
-        if (res && res.success && res.data && res.data.id) {
-            const sid = parseInt(res.data.id, 10);
-            if (sid > (gameState.lastStrokeId || 0)) {
-                gameState.lastStrokeId = sid;
-                updatePersist();
+        while (outboundDrawQueue.length > 0) {
+            const op = outboundDrawQueue[0];
+            if (Number(op.roundId) !== Number(gameState.roundId)) {
+                outboundDrawQueue.shift();
+                continue;
+            }
+
+            try {
+                const body = new URLSearchParams({ ...op.payload, op_id: op.opId });
+                const response = await fetch(`${APP_ROOT}${op.endpoint}`, {
+                    method: 'POST',
+                    headers: apiHeaders({ 'Content-Type': 'application/x-www-form-urlencoded' }),
+                    body
+                });
+
+                let res = null;
+                try { res = await response.json(); } catch (parseErr) { res = null; }
+
+                if (response.status === 400 || response.status === 403 || response.status === 422) {
+                    handleFetchResult(true);
+                    outboundDrawQueue.shift();
+                    if (response.status === 400 || response.status === 403) {
+                        outboundDrawQueue = outboundDrawQueue.filter(item => Number(item.roundId) !== Number(op.roundId));
+                    }
+                    continue;
+                }
+
+                if (!response.ok || !res || !res.success) {
+                    throw new Error(`Draw sync HTTP ${response.status}`);
+                }
+
+                handleFetchResult(true);
+                if (res.data && res.data.id) {
+                    const sid = parseInt(res.data.id, 10);
+                    if (!Number.isNaN(sid)) {
+                        seenStrokeIds.add(sid);
+                        if (sid > (gameState.lastStrokeId || 0)) {
+                            gameState.lastStrokeId = sid;
+                            updatePersist();
+                        }
+                    }
+                }
+                outboundDrawQueue.shift();
+            } catch (err) {
+                handleFetchResult(false);
+                op.attempts = (op.attempts || 0) + 1;
+                const delayMs = Math.min(1500, 220 * op.attempts);
+                drawRetryTimer = setTimeout(() => {
+                    drawRetryTimer = null;
+                    flushOutboundDrawQueue();
+                }, delayMs);
+                break;
             }
         }
-    } catch (err) {
-        handleFetchResult(false);
+    } finally {
+        isFlushingDrawQueue = false;
     }
 }
 
-async function sendStrokes() {
-    if (pointsBuffer.length === 0) return;
-    if (painting && pointsBuffer.length === 1) return;
+function flushPenBuffer(isEndOfStroke = false) {
+    if (pointsBuffer.length === 0) {
+        if (isEndOfStroke) isFirstBatchOfStroke = true;
+        return;
+    }
+    if (!isEndOfStroke && painting && pointsBuffer.length === 1) return;
 
-    const pointsToSend = [...pointsBuffer];
-    const startFlag = isFirstBatchOfStroke;
+    // Avoid sending duplicate overlap dot when ending a multi-batch stroke
+    if (isEndOfStroke && !isFirstBatchOfStroke && pointsBuffer.length === 1) {
+        pointsBuffer = [];
+        isFirstBatchOfStroke = true;
+        return;
+    }
+
     const targetRoundId = gameState.roundId;
-    const batchEntry = {
-        color: gameState.color,
-        size: gameState.size,
-        points: pointsToSend,
-        is_start: startFlag
-    };
+    if (!targetRoundId || gameState.status !== 'drawing' || !gameState.myTurn) {
+        pointsBuffer = [];
+        if (isEndOfStroke) isFirstBatchOfStroke = true;
+        return;
+    }
 
-    try {
-        const data = {
-            color: gameState.color,
-            size: gameState.size,
-            points: JSON.stringify(pointsToSend),
-            seq: ++strokeSeq,
-            is_start: startFlag ? 'true' : 'false'
-        };
+    const rawPoints = [...pointsBuffer];
+    const continueStroke = Boolean(!isEndOfStroke && painting);
+    if (continueStroke && rawPoints.length > 0) {
+        pointsBuffer = [rawPoints[rawPoints.length - 1]];
+    } else {
+        pointsBuffer = [];
+    }
 
-        strokeHistory.push(batchEntry);
+    const MAX_CHUNK = 250;
+    let offset = 0;
+    while (offset < rawPoints.length) {
+        const end = Math.min(rawPoints.length, offset + MAX_CHUNK);
+        const chunk = rawPoints.slice(offset, end);
+        const chunkStart = Boolean(isFirstBatchOfStroke && offset === 0);
         isFirstBatchOfStroke = false;
 
-        if (painting && pointsBuffer.length > 0) {
-            const last = pointsBuffer[pointsBuffer.length - 1];
-            pointsBuffer = [last];
-        } else {
-            pointsBuffer = [];
-        }
+        const batchEntry = {
+            color: gameState.color,
+            size: gameState.size,
+            points: chunk,
+            is_start: chunkStart
+        };
+        strokeHistory.push(batchEntry);
 
-        const response = await fetch(`${APP_ROOT}api/draw/strokes`, {
-            method: 'POST',
-            headers: apiHeaders({ 'Content-Type': 'application/x-www-form-urlencoded' }),
-            body: new URLSearchParams(data)
-        });
-        const res = await response.json();
-        handleFetchResult(true);
+        enqueueDrawOp('api/draw/strokes', {
+            color: batchEntry.color,
+            size: batchEntry.size,
+            points: JSON.stringify(batchEntry.points),
+            seq: ++strokeSeq,
+            is_start: chunkStart ? 'true' : 'false'
+        }, targetRoundId);
 
-        if (res.success && res.data && res.data.id) {
-            const sid = parseInt(res.data.id);
-            if (sid > (gameState.lastStrokeId || 0)) {
-                gameState.lastStrokeId = sid;
-                updatePersist();
-            }
-        }
-    } catch (e) {
-        if (gameState.roundId === targetRoundId) {
-            pointsBuffer = pointsToSend.concat(pointsBuffer.slice(painting ? 1 : 0));
-            const idx = strokeHistory.lastIndexOf(batchEntry);
-            if (idx !== -1) strokeHistory.splice(idx, 1);
-            if (startFlag) isFirstBatchOfStroke = true;
-        }
-        handleFetchResult(false);
+        if (end >= rawPoints.length) break;
+        offset = end - 1;
     }
+
+    if (isEndOfStroke) {
+        isFirstBatchOfStroke = true;
+    }
+}
+
+async function sendStrokes(isEnd = false) {
+    flushPenBuffer(isEnd);
 }
 
 
@@ -715,14 +940,40 @@ async function syncState() {
         }
         const data = res.data;
 
+        if (typeof data.server_time_ms === 'number') {
+            serverClockOffsetMs = data.server_time_ms - Date.now();
+        }
+
+        if (data.features && typeof data.features === 'object') {
+            if (typeof sfx.syncConfigFromPayload === 'function') {
+                sfx.syncConfigFromPayload(data.features);
+            }
+            skipTurnEnabled = data.features.skip_turn_enabled !== false;
+            syncChatSfxButtonsUI();
+        }
+
         // Round Change / Data Sync
         const incomingRoundId = (data.round && data.round.id) ? parseInt(data.round.id) : 0;
         if (incomingRoundId !== gameState.roundId) {
+            painting = false;
+            pointsBuffer = [];
+            outboundDrawQueue = [];
+            isFirstBatchOfStroke = true;
+            shapeStartPos = null;
+            shapeCurrentPos = null;
+            shapeBaseSnapshot = null;
+            if (drawRetryTimer) {
+                clearTimeout(drawRetryTimer);
+                drawRetryTimer = null;
+            }
+            seenStrokeIds.clear();
+            hasSyncedCurrentRoundStrokes = false;
+
             if (incomingRoundId > 0) {
                 gameState.lastStrokeId = 0;
                 strokeHistory = [];
                 strokeQueue = [];
-                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                clearCanvasPixels();
                 updatePersist();
                 if (gameState.roundId !== 0) {
                     try { sfx.play('start'); } catch (e) { }
@@ -740,33 +991,35 @@ async function syncState() {
 
         if (oldStatus === 'drawing' && gameState.status === 'ended') {
             try { sfx.play('ding'); } catch (e) { }
+            if (gameState.myTurn) flushPenBuffer(true);
+            setTimeout(() => syncDraw(true), 40);
         }
 
-        if (data.room.current_round && ui.roundText) ui.roundText.textContent = data.room.current_round;
-        if (data.room.max_rounds && ui.maxRounds) ui.maxRounds.textContent = data.room.max_rounds;
+        if (data.room && data.room.current_round && ui.roundText) ui.roundText.textContent = data.room.current_round;
+        if (data.room && data.room.max_rounds && ui.maxRounds) ui.maxRounds.textContent = data.room.max_rounds;
 
-        // BGM Logic
-        const bgmScope = (typeof sfx !== 'undefined' && sfx.config && sfx.config.music_play_scope)
-            ? sfx.config.music_play_scope
-            : 'breaks';
-        const resultsMode = (typeof sfx !== 'undefined' && sfx.config && sfx.config.results_music_mode)
-            ? sfx.config.results_music_mode
-            : 'pause_bgm';
+        // Exclusive Result Screen Music vs Lobby/Breaks BGM
         const isResultsPhase = gameState.status === 'finished' || gameState.status === 'game_over';
-        const pauseBgmForResults = isResultsPhase
-            && resultsMode === 'pause_bgm'
-            && typeof sfx !== 'undefined'
-            && sfx.isCueEnabled('results');
-
-        const shouldPlayBgm = !pauseBgmForResults && (
-            bgmScope === 'always'
-            || (bgmScope === 'lobby_only' && gameState.status === 'lobby')
-            || (bgmScope === 'breaks' && ['lobby', 'ended', 'game_over', 'finished'].includes(gameState.status))
-        );
-        if (shouldPlayBgm) {
-            sfx.playBGM();
-        } else {
+        if (isResultsPhase) {
             sfx.stopBGM();
+            if (typeof sfx.startResultsMusic === 'function') {
+                sfx.startResultsMusic();
+            }
+        } else {
+            if (typeof sfx.stopResultsMusic === 'function') {
+                sfx.stopResultsMusic();
+            }
+            const bgmScope = (typeof sfx !== 'undefined' && sfx.config && sfx.config.music_play_scope)
+                ? sfx.config.music_play_scope
+                : 'breaks';
+            const shouldPlayBgm = bgmScope === 'always'
+                || (bgmScope === 'lobby_only' && gameState.status === 'lobby')
+                || (bgmScope === 'breaks' && ['lobby', 'ended'].includes(gameState.status));
+            if (shouldPlayBgm) {
+                sfx.playBGM();
+            } else {
+                sfx.stopBGM();
+            }
         }
 
         const musicIcon = getEl('music-icon');
@@ -776,29 +1029,40 @@ async function syncState() {
             gameState.timings = data.timings;
         }
 
-        if (data.round.time_left !== undefined) {
-            const now = Math.floor(Date.now() / 1000);
-            gameState.endTime = now + data.round.time_left;
-            if (data.room.round_duration) gameState.totalTime = parseInt(data.room.round_duration);
+        if (data.round && data.round.end_timestamp_ms) {
+            gameState.endTimestampMs = Number(data.round.end_timestamp_ms);
+            gameState.endTime = Math.floor(gameState.endTimestampMs / 1000);
+        } else if (data.round && data.round.time_left !== undefined) {
+            const serverNowSec = Math.floor((Date.now() + serverClockOffsetMs) / 1000);
+            gameState.endTime = serverNowSec + Number(data.round.time_left);
+            gameState.endTimestampMs = gameState.endTime * 1000;
         }
+        if (data.room && data.room.round_duration) gameState.totalTime = parseInt(data.room.round_duration);
 
         const isMe = data.me == data.round.drawer_id;
         const wasMe = gameState.myTurn;
         gameState.isDrawer = Boolean(isMe);
         gameState.myTurn = (gameState.status === 'drawing' && isMe);
         const meObj = Array.isArray(data.players) ? data.players.find(p => p.is_me) : null;
+        const drawerObj = Array.isArray(data.players)
+            ? data.players.find(p => String(p.id) === String(data.round?.drawer_id))
+            : null;
+        gameState.drawerName = drawerObj ? drawerObj.username : (isMe ? (player.username || 'player') : 'player');
+        gameState.currentWord = (isMe || gameState.status === 'ended')
+            ? String((data.round && data.round.word) || '')
+            : '';
         const amHost = Boolean((meObj && meObj.is_host) || (data.room && String(data.room.host_id) === String(data.me)));
         updatePlayers(data.players, data.round.drawer_id, amHost);
 
         const hostSkipBtn = getEl('host-skip-btn');
         if (hostSkipBtn) {
-            const canSkip = amHost && ['choosing', 'countdown', 'drawing'].includes(gameState.status);
+            const canSkip = skipTurnEnabled && amHost && ['choosing', 'countdown', 'drawing'].includes(gameState.status);
             hostSkipBtn.classList.toggle('hidden', !canSkip);
         }
 
         const downloadBtn = getEl('canvas-download-btn');
         if (downloadBtn) {
-            const canDownload = ['drawing', 'ended'].includes(gameState.status);
+            const canDownload = GAME_ALLOW_DOWNLOAD && ['drawing', 'ended'].includes(gameState.status);
             downloadBtn.classList.toggle('hidden', !canDownload);
         }
 
@@ -826,7 +1090,9 @@ async function syncState() {
         }
 
         if (ui.reactionBar) {
-            const reactionsAllowed = !(typeof sfx !== 'undefined' && sfx.config && sfx.config.reactions_enabled === '0');
+            const reactionsAllowed = data.features
+                ? data.features.reactions_enabled !== false
+                : !(typeof sfx !== 'undefined' && sfx.config && sfx.config.reactions_enabled === '0');
             const showReactions = (gameState.status === 'drawing' && !gameState.myTurn && reactionsAllowed);
             ui.reactionBar.classList.toggle('hidden', !showReactions);
         }
@@ -914,6 +1180,7 @@ async function syncState() {
         } else if (gameState.status === 'drawing') {
             if (ui.overlay) ui.overlay.classList.add('hidden');
             if (ui.wordDisplay) ui.wordDisplay.textContent = data.round.word || "";
+            if (gameState.myTurn) syncDraw(true);
             if (ui.wordLen) {
                 if (data.round.word_len > 0) {
                     ui.wordLen.textContent = data.round.word_len;
@@ -936,8 +1203,15 @@ async function syncState() {
         } else if (gameState.status === 'finished' || gameState.status === 'game_over') {
             if (ui.wordLen) ui.wordLen.classList.add('hidden');
             if (ui.wordDisplay) ui.wordDisplay.textContent = "GAME OVER";
+            resultsEndTimestampMs = data.round && data.round.end_timestamp_ms
+                ? Number(data.round.end_timestamp_ms)
+                : (Date.now() + serverClockOffsetMs + (Number(gameState.timings?.results_countdown_seconds || 15) * 1000));
             showResults(data.players, data.room, data.gallery || []);
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            refreshResultsLiveState(data.players, data.room);
+            clearCanvasPixels();
+            if (data.round && data.round.auto_return === true && !isReturningToLobby) {
+                returnToLobby();
+            }
         }
         
         handleFetchResult(true);
@@ -952,6 +1226,10 @@ let resultsConfettiTimeout = null;
 let resultsScoreRafIds = [];
 
 function clearResultsEffects() {
+    if (resultsCountdownInterval) {
+        clearInterval(resultsCountdownInterval);
+        resultsCountdownInterval = null;
+    }
     if (resultsConfettiTimeout) {
         clearTimeout(resultsConfettiTimeout);
         resultsConfettiTimeout = null;
@@ -966,9 +1244,47 @@ function clearResultsEffects() {
     }
 }
 
+function updateResultsCountdownUI() {
+    if (!ui.resultsScreen || ui.resultsScreen.classList.contains('hidden')) return;
+    const badge = document.getElementById('results-return-countdown');
+    const fallbackSec = (gameState.timings && gameState.timings.results_countdown_seconds)
+        ? Number(gameState.timings.results_countdown_seconds)
+        : ((window.GAME_CONFIG && window.GAME_CONFIG.resultsCountdownSeconds) ? Number(window.GAME_CONFIG.resultsCountdownSeconds) : 15);
+    if (!resultsEndTimestampMs) {
+        resultsEndTimestampMs = Date.now() + serverClockOffsetMs + (fallbackSec * 1000);
+    }
+    const left = Math.max(0, Math.ceil((resultsEndTimestampMs - (Date.now() + serverClockOffsetMs)) / 1000));
+    if (badge) {
+        badge.textContent = `${left}s`;
+        badge.classList.toggle('bg-pop-red', left <= 5);
+        badge.classList.toggle('bg-pop-yellow', left > 5);
+    }
+    if (left <= 0 && !isReturningToLobby) {
+        returnToLobby();
+    }
+}
+
+function refreshResultsLiveState(players, room = null) {
+    const list = Array.isArray(players) ? players : [];
+    const myId = typeof player !== 'undefined' && player ? player.id : null;
+    const mePlayer = list.find(p => Boolean(p.is_me) || (myId !== null && String(p.id) === String(myId))) || null;
+    const amHost = Boolean((mePlayer && mePlayer.is_host) || (room && mePlayer && String(room.host_id) === String(mePlayer.id)));
+
+    const playAgainBtn = document.getElementById('results-play-again-btn');
+    const waitNoteEl = document.getElementById('results-wait-note');
+    if (playAgainBtn) playAgainBtn.classList.toggle('hidden', !amHost);
+    if (waitNoteEl) waitNoteEl.classList.toggle('hidden', amHost);
+
+    updateResultsCountdownUI();
+}
+
 function hideResults() {
     clearResultsEffects();
-    try { sfx.stopCue('results'); } catch (e) { }
+    resultsEndTimestampMs = 0;
+    try {
+        sfx.stopCue('results');
+        if (typeof sfx.stopResultsMusic === 'function') sfx.stopResultsMusic();
+    } catch (e) { }
     if (!ui.resultsScreen) return;
     ui.resultsScreen.classList.remove('results-active');
     ui.resultsScreen.classList.add('hidden');
@@ -1136,8 +1452,18 @@ function showResults(players, room = null, gallery = []) {
     void ui.resultsScreen.offsetWidth;
     ui.resultsScreen.classList.add('results-active');
 
+    updateResultsCountdownUI();
+    if (resultsCountdownInterval) clearInterval(resultsCountdownInterval);
+    resultsCountdownInterval = setInterval(updateResultsCountdownUI, 250);
+
+    try {
+        if (typeof sfx.startResultsMusic === 'function') {
+            sfx.startResultsMusic();
+        }
+    } catch (e) {}
+
     const prefersReduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (!prefersReduced && typeof confetti === 'function') {
+    if (GAME_SHOW_CONFETTI && !prefersReduced && typeof confetti === 'function') {
         const defaults = { startVelocity: 32, spread: 75, ticks: 70, zIndex: 1000 };
         const duration = 4500;
         const randomInRange = (min, max) => Math.random() * (max - min) + min;
@@ -1340,31 +1666,57 @@ function renderLoop() {
     requestAnimationFrame(renderLoop);
 }
 
-async function syncDraw() {
-    if (gameState.myTurn && gameState.status === 'drawing' && strokeHistory.length > 0) return;
+async function syncDraw(forceImmediate = false) {
+    if (gameState.myTurn && gameState.status === 'drawing' && hasSyncedCurrentRoundStrokes && strokeHistory.length > 0) return;
 
-    if (gameState.status !== 'drawing') return;
+    if (!['drawing', 'ended'].includes(gameState.status) || !gameState.roundId) return;
+
+    if (isSyncingDraw) {
+        if (forceImmediate) pendingSyncDraw = true;
+        return;
+    }
+    isSyncingDraw = true;
+    const requestedRoundId = gameState.roundId;
 
     try {
-        const res = await (await fetch(`${APP_ROOT}api/draw/strokes?last_id=${gameState.lastStrokeId}`, {
+        const response = await fetch(`${APP_ROOT}api/draw/strokes?last_id=${gameState.lastStrokeId}&round_id=${requestedRoundId}`, {
             headers: apiHeaders()
-        })).json();
+        });
+        if (!response.ok) {
+            handleFetchResult(response.status < 500 && response.status !== 429);
+            return;
+        }
+        const res = await response.json();
         handleFetchResult(true);
-        if (res.data && res.data.strokes) {
-            res.data.strokes.sort((a, b) => a.id - b.id);
-            res.data.strokes.forEach(s => {
+
+        if (res.data && res.data.round_id && Number(res.data.round_id) !== Number(gameState.roundId)) {
+            return;
+        }
+
+        if (res.data && Array.isArray(res.data.strokes)) {
+            hasSyncedCurrentRoundStrokes = true;
+            const incoming = [...res.data.strokes].sort((a, b) => a.id - b.id);
+            incoming.forEach(s => {
                 if (s.id > gameState.lastStrokeId) gameState.lastStrokeId = s.id;
+                if (seenStrokeIds.has(s.id)) return;
+                seenStrokeIds.add(s.id);
                 strokeQueue.push(s);
             });
-            updatePersist();
+            if (incoming.length > 0) updatePersist();
         }
     } catch (e) {
         handleFetchResult(false);
+    } finally {
+        isSyncingDraw = false;
+        if (pendingSyncDraw) {
+            pendingSyncDraw = false;
+            syncDraw(false);
+        }
     }
 }
 
-function handleIncomingMessage(m, playEffects = true) {
-    if (processedMsgIds.has(m.id)) return;
+function handleIncomingMessage(m, playEffects = true, allowChatPing = true) {
+    if (processedMsgIds.has(m.id)) return false;
     processedMsgIds.add(m.id);
 
     if (m.id > gameState.lastMsgId) gameState.lastMsgId = m.id;
@@ -1373,7 +1725,17 @@ function handleIncomingMessage(m, playEffects = true) {
 
     if (m.type === 'reaction') {
         if (playEffects) showReaction(m.message);
-        return;
+        return false;
+    }
+
+    let triggeredChatSound = false;
+    if (m.type === 'chat' && playEffects && allowChatPing) {
+        try {
+            if (typeof sfx.isChatSfxActive !== 'function' || sfx.isChatSfxActive()) {
+                sfx.play('chat');
+                triggeredChatSound = true;
+            }
+        } catch (e) { }
     }
 
     const createMsg = () => {
@@ -1388,7 +1750,9 @@ function handleIncomingMessage(m, playEffects = true) {
                         const isMe = (m.player_id && myId && String(m.player_id) === String(myId))
                             || (!m.player_id && m.username && player.username && m.username === player.username);
                         sfx.play(isMe ? 'success' : 'achieve');
-                        confetti({ particleCount: isMe ? 80 : 55, spread: isMe ? 65 : 50, origin: { y: 0.8 }, colors: ['#b9f6ca', '#facc15'] });
+                        if (GAME_SHOW_CONFETTI && typeof confetti === 'function') {
+                            confetti({ particleCount: isMe ? 80 : 55, spread: isMe ? 65 : 50, origin: { y: 0.8 }, colors: ['#b9f6ca', '#facc15'] });
+                        }
                     } catch (e) { }
                 }
                 div.className = "flex justify-center my-2 px-1 w-full";
@@ -1439,22 +1803,79 @@ function handleIncomingMessage(m, playEffects = true) {
         }
         showToast(m);
     }
+
+    return triggeredChatSound;
 }
 
 async function syncChat() {
-    try {
-        const res = await (await fetch(`${APP_ROOT}api/chat/messages?last_id=${gameState.lastMsgId}`, {
-            headers: apiHeaders()
-        })).json();
-        handleFetchResult(true);
-        if (res.data && res.data.messages) {
-            const playEffects = hasLoadedInitialChat;
-            res.data.messages.forEach(m => handleIncomingMessage(m, playEffects));
-            hasLoadedInitialChat = true;
-            updatePersist();
+    const req = (async () => {
+        try {
+            const res = await (await fetch(`${APP_ROOT}api/chat/messages?last_id=${gameState.lastMsgId}`, {
+                headers: apiHeaders()
+            })).json();
+            handleFetchResult(true);
+            if (res.data && res.data.messages) {
+                const playEffects = hasLoadedInitialChat;
+                let playedChatPingInBatch = false;
+                res.data.messages.forEach(m => {
+                    const didPing = handleIncomingMessage(m, playEffects, !playedChatPingInBatch);
+                    if (didPing) playedChatPingInBatch = true;
+                });
+                hasLoadedInitialChat = true;
+                updatePersist();
+            }
+        } catch (e) {
+            handleFetchResult(false);
         }
-    } catch (e) { 
-        handleFetchResult(false);
+    })();
+    if (!initialChatPromise) {
+        initialChatPromise = req;
+    }
+    return req;
+}
+
+function syncChatSfxButtonsUI() {
+    const mode = (typeof sfx.getChatSfxMode === 'function') ? sfx.getChatSfxMode() : 'enabled';
+    const active = (typeof sfx.isChatSfxActive === 'function') ? sfx.isChatSfxActive() : true;
+    const btns = [getEl('chat-sfx-btn-desktop'), getEl('chat-sfx-btn-mobile')];
+
+    btns.forEach(btn => {
+        if (!btn) return;
+        if (mode === 'hidden') {
+            btn.classList.add('hidden');
+            btn.classList.remove('inline-flex');
+            btn.disabled = true;
+            return;
+        }
+
+        btn.classList.remove('hidden');
+        if (btn.id === 'chat-sfx-btn-mobile') {
+            btn.classList.add('inline-flex');
+        }
+
+        if (mode === 'disabled') {
+            btn.disabled = true;
+            btn.textContent = '🔕';
+            btn.title = 'Chat sounds disabled by admin';
+            btn.classList.add('opacity-50', 'cursor-not-allowed');
+        } else {
+            btn.disabled = false;
+            btn.textContent = active ? '🔔' : '🔕';
+            btn.title = active ? 'Mute chat message sound' : 'Unmute chat message sound';
+            btn.classList.remove('opacity-50', 'cursor-not-allowed');
+        }
+    });
+}
+
+function toggleChatSfxUI() {
+    if (typeof sfx.getChatSfxMode === 'function' && sfx.getChatSfxMode() !== 'enabled') {
+        syncChatSfxButtonsUI();
+        return;
+    }
+    const unmuted = typeof sfx.toggleChatSfx === 'function' ? sfx.toggleChatSfx() : true;
+    syncChatSfxButtonsUI();
+    if (unmuted) {
+        try { sfx.play('chat'); } catch (e) { }
     }
 }
 
@@ -1589,12 +2010,25 @@ async function submitChatFromInput(e, inputId) {
 }
 
 async function submitChat(msg) {
-    await fetch(`${APP_ROOT}api/chat/messages`, {
-        method: 'POST',
-        headers: apiHeaders({ 'Content-Type': 'application/x-www-form-urlencoded' }),
-        body: new URLSearchParams({ message: msg })
-    });
-    syncChat();
+    if (!hasLoadedInitialChat && initialChatPromise) {
+        try { await initialChatPromise; } catch (e) { }
+    }
+    hasLoadedInitialChat = true;
+    try {
+        const response = await fetch(`${APP_ROOT}api/chat/messages`, {
+            method: 'POST',
+            headers: apiHeaders({ 'Content-Type': 'application/x-www-form-urlencoded' }),
+            body: new URLSearchParams({ message: msg })
+        });
+        const res = await response.json().catch(() => null);
+        if (response.ok && res && res.success) {
+            syncChat();
+        } else if (res && res.error) {
+            showToast({ type: 'system', username: 'System', message: res.error });
+        }
+    } catch (e) {
+        handleFetchResult(false);
+    }
 }
 
 window.sendChat = sendChat;
@@ -1657,7 +2091,7 @@ function setColor(c, btnEl = null) {
 
 function useEraser() {
     isEraserActive = true;
-    gameState.color = '#ffffff';
+    gameState.color = INITIAL_CANVAS_BG;
     gameState.tool = 'pen';
     document.querySelectorAll('.color-dot').forEach(btn => {
         btn.classList.remove('active', 'ring-4', 'ring-ink', 'scale-110', 'ring-2');
@@ -1780,31 +2214,26 @@ function floodFillCanvas(startNX, startNY, fillColor) {
 }
 
 function fillAction(nx, ny) {
-    if (!gameState.myTurn) return;
+    if (!gameState.myTurn || gameState.status !== 'drawing') return;
     try { sfx.play('pop'); } catch(e) {}
 
-    floodFillCanvas(nx, ny, gameState.color);
+    flushPenBuffer(true);
+    const safeX = Math.max(0, Math.min(1, Number.isFinite(nx) ? nx : 0.5));
+    const safeY = Math.max(0, Math.min(1, Number.isFinite(ny) ? ny : 0.5));
+
+    floodFillCanvas(safeX, safeY, gameState.color);
     strokeHistory.push({
         color: 'FILL:' + gameState.color,
         size: 0,
-        points: [{ x: nx, y: ny }],
+        points: [{ x: safeX, y: safeY }],
         is_start: true
     });
 
-    fetch(`${APP_ROOT}api/draw/fill`, {
-        method: 'POST',
-        headers: apiHeaders({ 'Content-Type': 'application/x-www-form-urlencoded' }),
-        body: new URLSearchParams({
-            color: gameState.color,
-            x: nx,
-            y: ny
-        })
-    }).then(r => r.json()).then(res => {
-        if (res.success && res.data && res.data.id) {
-            gameState.lastStrokeId = parseInt(res.data.id);
-            updatePersist();
-        }
-    });
+    enqueueDrawOp('api/draw/fill', {
+        color: gameState.color,
+        x: safeX,
+        y: safeY
+    }, gameState.roundId);
 }
 // ---------- End Flood Fill ----------
 
@@ -1843,28 +2272,27 @@ function updateBrushPreview() {
     }
 }
 function clearCanvasAction() {
+    if (!gameState.myTurn || gameState.status !== 'drawing') return;
     try { sfx.play('pop'); } catch (e) { }
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    painting = false;
+    pointsBuffer = [];
+    shapeStartPos = null;
+    shapeCurrentPos = null;
+    shapeBaseSnapshot = null;
+    isFirstBatchOfStroke = true;
+
+    clearCanvasPixels();
     strokeHistory = [];
 
-
-    // Still notify Laravel for DB persistence
-    fetch(`${APP_ROOT}api/draw/clear`, {
-        method: 'POST',
-        headers: apiHeaders({ 'Content-Type': 'application/x-www-form-urlencoded' }),
-        body: new URLSearchParams({})
-    }).then(r => r.json()).then(res => {
-        if (res.success && res.data && res.data.id) {
-            gameState.lastStrokeId = parseInt(res.data.id);
-            updatePersist();
-        }
-    });
+    enqueueDrawOp('api/draw/clear', {}, gameState.roundId);
 }
 
 function undoAction() {
-    if (!gameState.myTurn) return;
+    if (!gameState.myTurn || gameState.status !== 'drawing') return;
     try { sfx.play('pop'); } catch (e) { }
-    
+
+    flushPenBuffer(true);
+
     if (strokeHistory.length > 0) {
         let popped;
         do {
@@ -1874,16 +2302,7 @@ function undoAction() {
 
     replayStrokeHistory();
 
-    fetch(`${APP_ROOT}api/draw/undo`, {
-        method: 'POST',
-        headers: apiHeaders({ 'Content-Type': 'application/x-www-form-urlencoded' }),
-        body: new URLSearchParams({})
-    }).then(r => r.json()).then(res => {
-        if (res.success && res.data && res.data.id) {
-            gameState.lastStrokeId = parseInt(res.data.id);
-            updatePersist();
-        }
-    });
+    enqueueDrawOp('api/draw/undo', {}, gameState.roundId);
 }
 
 async function leaveRoom() {
@@ -1900,6 +2319,21 @@ async function leaveRoom() {
 }
 
 async function returnToLobby() {
+    if (isReturningToLobby) return;
+    isReturningToLobby = true;
+
+    clearResultsEffects();
+    try {
+        sfx.stopCue('results');
+        if (typeof sfx.stopResultsMusic === 'function') sfx.stopResultsMusic();
+        sfx.stopBGM();
+    } catch (e) { }
+
+    const returnBtn = document.getElementById('results-return-btn');
+    const returnLabel = document.getElementById('results-return-label');
+    if (returnBtn) returnBtn.disabled = true;
+    if (returnLabel) returnLabel.textContent = 'Returning to Lobby...';
+
     try {
         await fetch(`${APP_ROOT}api/rooms/leave`, {
             method: 'POST',
@@ -1948,7 +2382,7 @@ function exportCanvasAsPng(sourceCanvas, filename) {
     const tCtx = tmp.getContext('2d');
     if (!tCtx) return;
 
-    tCtx.fillStyle = '#ffffff';
+    tCtx.fillStyle = INITIAL_CANVAS_BG;
     tCtx.fillRect(0, 0, tmp.width, tmp.height);
     tCtx.drawImage(sourceCanvas, 0, 0);
 
@@ -1960,11 +2394,28 @@ function exportCanvasAsPng(sourceCanvas, filename) {
     link.remove();
 }
 
+function sanitizeFilenamePart(value, fallback) {
+    const cleaned = String(value || '')
+        .trim()
+        .replace(/[\\/:*?"<>|]+/g, '')
+        .replace(/\s+/g, '-')
+        .replace(/-+/g, '-')
+        .replace(/^[-.]+|[-.]+$/g, '');
+    return cleaned || fallback;
+}
+
+function buildDrawingFilename(playerName, drawingName) {
+    const safePlayer = sanitizeFilenamePart(playerName, 'player');
+    const safeDrawing = sanitizeFilenamePart(drawingName, 'drawing');
+    return `${safePlayer}-${safeDrawing}.png`;
+}
+
 function downloadCanvasPng() {
     try { sfx.play('success'); } catch (e) { }
-    const roomCode = (ui.roomCode?.textContent || 'SKETCH').trim();
     const roundNum = (ui.roundText?.textContent || '1').trim();
-    exportCanvasAsPng(canvas, `drawguess-${roomCode}-round-${roundNum}.png`);
+    const artistName = gameState.drawerName || player.username || 'player';
+    const drawingName = gameState.currentWord || `round-${roundNum}-sketch`;
+    exportCanvasAsPng(canvas, buildDrawingFilename(artistName, drawingName));
 }
 
 function downloadGallerySketch(roundId) {
@@ -1977,9 +2428,7 @@ function downloadGallerySketch(roundId) {
     offscreen.height = 600;
     replayStrokeListToCanvas(offscreen, entry.strokes || [], true);
 
-    const safeWord = String(entry.word || 'sketch').toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    const safeArtist = String(entry.drawer_username || 'artist').toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    exportCanvasAsPng(offscreen, `drawguess-r${entry.round_number}-${safeWord}-${safeArtist}.png`);
+    exportCanvasAsPng(offscreen, buildDrawingFilename(entry.drawer_username, entry.word));
 }
 
 function renderResultsGallery(gallery) {
@@ -2028,6 +2477,10 @@ function renderResultsGallery(gallery) {
 }
 
 async function skipTurnAction() {
+    if (!skipTurnEnabled) {
+        showToast({ type: 'system', username: 'System', message: 'Skip Turn is currently disabled by administrator.' });
+        return;
+    }
     const ok = await dgConfirm('Skip the current artist and advance to the next turn?', {
         title: 'Skip Turn (Host)',
         confirmText: 'Skip Turn',
@@ -2101,13 +2554,13 @@ document.addEventListener('keydown', (e) => {
     } else if (key === 'g' && document.querySelector('[data-tool="fill"]')) {
         e.preventDefault();
         setTool('fill');
-    } else if (key === 'l') {
+    } else if (key === 'l' && document.querySelector('[data-tool="line"]')) {
         e.preventDefault();
         setTool('line');
-    } else if (key === 'r') {
+    } else if (key === 'r' && document.querySelector('[data-tool="rect"]')) {
         e.preventDefault();
         setTool('rect');
-    } else if (key === 'c') {
+    } else if (key === 'c' && document.querySelector('[data-tool="circle"]')) {
         e.preventDefault();
         setTool('circle');
     } else if (e.key === '[' || e.key === ']') {
@@ -2135,6 +2588,7 @@ window.fillAction = fillAction;
 window.undoAction = undoAction;
 window.clearCanvasAction = clearCanvasAction;
 window.toggleMusicUI = toggleMusicUI;
+window.toggleChatSfxUI = toggleChatSfxUI;
 window.leaveRoom = leaveRoom;
 window.returnToLobby = returnToLobby;
 window.copyRoomCode = copyRoomCode;
@@ -2142,14 +2596,30 @@ window.downloadCanvasPng = downloadCanvasPng;
 window.downloadGallerySketch = downloadGallerySketch;
 window.skipTurnAction = skipTurnAction;
 window.kickPlayerAction = kickPlayerAction;
+window.dismissMobileKeyboard = dismissMobileKeyboard;
+
+const stopAllGameAudio = () => {
+    try {
+        if (typeof sfx.stopResultsMusic === 'function') sfx.stopResultsMusic();
+        sfx.stopBGM();
+    } catch (e) { }
+};
+window.addEventListener('pagehide', stopAllGameAudio);
+window.addEventListener('beforeunload', stopAllGameAudio);
 
 // --- Engine Start ---
 updateBrushPreview();
+syncChatSfxButtonsUI();
 setTimeout(() => syncState(), 100);
+setTimeout(() => syncChat(), 120);
 setInterval(() => canPoll('state') && syncState(), 1000);
-setInterval(() => canPoll('draw') && syncDraw(), 250); 
+setInterval(() => canPoll('draw') && syncDraw(), 200);
 setInterval(() => canPoll('chat') && syncChat(), 1000);
-setInterval(() => canPoll('strokes') && sendStrokes(), 1000);
+setInterval(() => {
+    if (gameState.myTurn && gameState.status === 'drawing' && pointsBuffer.length > 0) {
+        flushPenBuffer(false);
+    }
+}, 180);
 if (timerInterval) clearInterval(timerInterval);
 timerInterval = setInterval(() => updateLocalTimer(), 1000);
 

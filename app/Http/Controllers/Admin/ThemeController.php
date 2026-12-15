@@ -16,7 +16,11 @@ class ThemeController extends Controller
     private const array TOGGLE_KEYS = [
         'game_enable_fill',
         'game_enable_eraser',
+        'game_enable_shapes',
         'game_enable_undo',
+        'game_enable_clear',
+        'game_enable_download',
+        'game_show_confetti',
     ];
 
     public function index(): View

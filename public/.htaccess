@@ -24,8 +24,8 @@
     RewriteRule ^ index.php [L]
 </IfModule>
 
-# Ensure Service Worker, Manifest, and JS assets stay fresh
-<FilesMatch "(\.js|sw\.js|manifest\.json)$">
+# Ensure Service Worker, Manifest, Favicon ICO, PWA Icons, and JS assets stay fresh
+<FilesMatch "(\.js|sw\.js|manifest\.json|manifest\.webmanifest|favicon\.ico)$">
     <IfModule mod_headers.c>
         Header set Cache-Control "max-age=0, no-cache, no-store, must-revalidate"
         Header set Pragma "no-cache"
@@ -33,7 +33,13 @@
     </IfModule>
 </FilesMatch>
 
-<FilesMatch "\.(css|png|jpg|jpeg|gif|ico|svg|mp3|ogg)$">
+<FilesMatch "^(apple-touch-icon|favicon|icon-|maskable-).*\.png$">
+    <IfModule mod_headers.c>
+        Header set Cache-Control "max-age=0, no-cache, must-revalidate"
+    </IfModule>
+</FilesMatch>
+
+<FilesMatch "\.(css|jpg|jpeg|gif|svg|mp3|ogg)$">
     <IfModule mod_expires.c>
         ExpiresActive On
         ExpiresDefault "access plus 1 week"

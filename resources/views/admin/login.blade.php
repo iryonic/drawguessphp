@@ -4,7 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Admin Sign In - DrawGuess</title>
-    <link rel="shortcut icon" href="{{ asset('assets/pwa/favicon.png') }}" type="image/png">
+    @php $loginPwaV = \App\Models\Setting::getString('pwa_icon_version', '1'); @endphp
+    <link rel="icon" type="image/png" sizes="32x32" href="{{ asset('assets/pwa/favicon-32x32.png') }}?v={{ $loginPwaV }}">
+    <link rel="shortcut icon" href="{{ asset('assets/pwa/favicon.png') }}?v={{ $loginPwaV }}" type="image/png">
     <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
     <script src="https://cdn.tailwindcss.com"></script>
     <script>

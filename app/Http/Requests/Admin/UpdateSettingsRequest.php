@@ -37,10 +37,14 @@ class UpdateSettingsRequest extends FormRequest
 
             'choosing_duration' => ['required', 'integer', 'min:5', 'max:60'],
             'round_end_duration' => ['required', 'integer', 'min:3', 'max:30'],
+            'results_countdown_seconds' => ['nullable', 'integer', 'min:5', 'max:180'],
             'word_options_count' => ['required', 'integer', 'min:1', 'max:6'],
             'hints_enabled' => ['nullable'],
             'close_guess_hints_enabled' => ['nullable'],
             'reactions_enabled' => ['nullable'],
+            'skip_turn_enabled' => ['nullable'],
+            'chat_sfx_mode' => ['nullable', 'string', Rule::in(['enabled', 'disabled', 'hidden'])],
+            'results_music_enabled' => ['nullable'],
             'profanity_filter_enabled' => ['nullable'],
             'blocked_words' => ['nullable', 'string', 'max:5000'],
 

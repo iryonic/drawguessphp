@@ -125,7 +125,7 @@
                     <p class="text-xs text-gray-500">Phase durations, word choice count, hints, and reaction controls</p>
                 </div>
 
-                <div class="grid grid-cols-3 gap-3">
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     <div>
                         <label class="block text-xs font-semibold text-gray-600 mb-1">Word Pick (s)</label>
                         <input type="number" name="choosing_duration" min="5" max="60" value="{{ old('choosing_duration', $settings['choosing_duration']) }}" class="studio-input w-full px-3 py-2 font-mono text-sm font-bold tabular-nums">
@@ -133,6 +133,10 @@
                     <div>
                         <label class="block text-xs font-semibold text-gray-600 mb-1">Round End (s)</label>
                         <input type="number" name="round_end_duration" min="3" max="30" value="{{ old('round_end_duration', $settings['round_end_duration']) }}" class="studio-input w-full px-3 py-2 font-mono text-sm font-bold tabular-nums">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-gray-600 mb-1">Results Return (s)</label>
+                        <input type="number" name="results_countdown_seconds" min="5" max="180" value="{{ old('results_countdown_seconds', $settings['results_countdown_seconds'] ?? '15') }}" class="studio-input w-full px-3 py-2 font-mono text-sm font-bold tabular-nums">
                     </div>
                     <div>
                         <label class="block text-xs font-semibold text-gray-600 mb-1">Word Choices</label>
@@ -153,6 +157,29 @@
                         <span class="text-sm font-semibold">Allow live emoji reactions during rounds</span>
                         <input type="checkbox" name="reactions_enabled" value="1" class="w-4 h-4 accent-ink" {{ ($settings['reactions_enabled'] ?? '1') === '1' ? 'checked' : '' }}>
                     </label>
+                    <label class="flex items-center justify-between gap-3 p-3 rounded-xl bg-pop-orange/20 border-2 border-ink cursor-pointer">
+                        <div>
+                            <div class="text-sm font-bold">Enable Host &ldquo;Skip Turn&rdquo; Button</div>
+                            <div class="text-[11px] text-gray-700 font-medium">When disabled, Skip Turn is hidden and blocked server-side for all players</div>
+                        </div>
+                        <input type="checkbox" name="skip_turn_enabled" value="1" class="w-4 h-4 accent-ink shrink-0" {{ ($settings['skip_turn_enabled'] ?? '1') === '1' ? 'checked' : '' }}>
+                    </label>
+                    <label class="flex items-center justify-between gap-3 p-3 rounded-xl bg-pop-yellow/25 border-2 border-ink cursor-pointer">
+                        <div>
+                            <div class="text-sm font-bold">Result Screen Celebratory Music</div>
+                            <div class="text-[11px] text-gray-700 font-medium">Plays automatically for all players on the podium (no individual mute)</div>
+                        </div>
+                        <input type="checkbox" name="results_music_enabled" value="1" class="w-4 h-4 accent-ink shrink-0" {{ ($settings['results_music_enabled'] ?? '1') === '1' ? 'checked' : '' }}>
+                    </label>
+                    <div class="p-3 rounded-xl bg-paper border border-ink/30 space-y-1.5">
+                        <label for="chat_sfx_mode" class="block text-sm font-bold">Chat Message Sound Effect</label>
+                        @php $chatSfxMode = old('chat_sfx_mode', $settings['chat_sfx_mode'] ?? 'enabled'); @endphp
+                        <select id="chat_sfx_mode" name="chat_sfx_mode" class="studio-input w-full px-3 py-2 text-xs font-bold bg-white">
+                            <option value="enabled" {{ $chatSfxMode === 'enabled' ? 'selected' : '' }}>Enabled — Play subtle sound on chat messages &amp; show chat toggle</option>
+                            <option value="disabled" {{ $chatSfxMode === 'disabled' ? 'selected' : '' }}>Disabled — Mute chat message sound for all players (show disabled)</option>
+                            <option value="hidden" {{ $chatSfxMode === 'hidden' ? 'selected' : '' }}>Hidden — Disable &amp; completely hide chat sound controls for all players</option>
+                        </select>
+                    </div>
                 </div>
             </div>
 

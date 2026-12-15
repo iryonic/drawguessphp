@@ -4,9 +4,18 @@ class SoundManager {
         this.ctx = null;
         this.unlocked = false;
         this.bgm = null;
+        this.bgmUrl = null;
         this.bgmEnabled = true;
+        this.resultsBgm = null;
+        this.resultsBgmUrl = null;
+        this.resultsBgmDesired = false;
+        this.resultsUnlockHandler = null;
         this.config = null;
         this.activeClips = {};
+        this.chatSfxMuted = false;
+        try {
+            this.chatSfxMuted = localStorage.getItem('dg_chat_sfx_muted') === '1';
+        } catch (e) { }
 
         if (typeof APP_ROOT !== 'undefined') {
             this.loadConfig();
@@ -74,9 +83,57 @@ class SoundManager {
     isCueEnabled(name, overrideConfig = null) {
         const cfg = overrideConfig || this.config || {};
         if (!overrideConfig && !this.enabled) return false;
-        if (cfg.sfx_enabled === '0') return false;
+        if (cfg.sfx_enabled === '0' || cfg.sfx_enabled === false) return false;
         const cue = this.normalizeCue(name);
-        return cfg[`sfx_cue_${cue}_enabled`] !== '0';
+        if (cue === 'chat' && !overrideConfig) {
+            const chatMode = String(cfg.chat_sfx_mode || 'enabled').toLowerCase();
+            if (chatMode !== 'enabled' || this.chatSfxMuted) return false;
+        }
+        const cueVal = cfg[`sfx_cue_${cue}_enabled`];
+        return cueVal !== '0' && cueVal !== false;
+    }
+
+    syncConfigFromPayload(features) {
+        if (!features || typeof features !== 'object') return;
+        this.config = { ...(this.config || {}), ...features };
+        this.enabled = features.sfx_enabled !== '0' && features.sfx_enabled !== false;
+
+        if (this.bgm) {
+            this.bgm.volume = this.clamp01(this.config.music_volume, 0.3);
+        }
+
+        if (this.resultsBgmDesired) {
+            if (this.isResultsMusicEnabled()) {
+                this.startResultsMusic();
+            } else {
+                this.stopResultsMusic();
+            }
+        }
+    }
+
+    getChatSfxMode() {
+        const cfg = this.config || {};
+        const mode = String(cfg.chat_sfx_mode || 'enabled').toLowerCase();
+        return ['enabled', 'disabled', 'hidden'].includes(mode) ? mode : 'enabled';
+    }
+
+    toggleChatSfx() {
+        if (this.getChatSfxMode() !== 'enabled') return false;
+        this.chatSfxMuted = !this.chatSfxMuted;
+        try {
+            localStorage.setItem('dg_chat_sfx_muted', this.chatSfxMuted ? '1' : '0');
+        } catch (e) { }
+        return !this.chatSfxMuted;
+    }
+
+    isChatSfxActive() {
+        return this.getChatSfxMode() === 'enabled' && !this.chatSfxMuted && this.isCueEnabled('chat');
+    }
+
+    isResultsMusicEnabled(overrideConfig = null) {
+        const cfg = overrideConfig || this.config || {};
+        const val = cfg.results_music_enabled;
+        return val === undefined ? true : (val === '1' || val === true || val === 1);
     }
 
     play(name, overrideConfig = null) {
@@ -163,6 +220,11 @@ class SoundManager {
             case 'achieve':
                 this.arpeggio([523.25, 659.25, 783.99, 1046.5], 0.075, oscType, 0.22, 0.16 * scale);
                 break;
+            case 'chat':
+                // Subtle, unobtrusive message ping
+                this.tone(620, oscType, 0.055, 0.10 * scale);
+                setTimeout(() => this.tone(880, oscType, 0.065, 0.08 * scale), 32);
+                break;
             case 'success':
                 this.arpeggio([659.25, 830.61, 987.77, 1318.51], 0.065, oscType, 0.22, 0.16 * scale);
                 setTimeout(() => this.tone(1318.51, oscType, 0.35, 0.15 * scale), 260);
@@ -180,12 +242,23 @@ class SoundManager {
     }
 
     playBGM() {
-        if (!this.bgmEnabled || !this.config || this.bgm) return;
+        if (this.resultsBgmDesired || !this.bgmEnabled || !this.config || this.config.lobby_music_enabled === '0' || this.config.lobby_music_enabled === false) return;
 
         const url = this.config.lobby_music_url;
         if (!url) return;
-        const fullUrl = /^https?:\/\//i.test(url) ? url : (APP_ROOT + url.replace(/^\/+/, ''));
+        const root = typeof APP_ROOT !== 'undefined' ? APP_ROOT : '/';
+        const fullUrl = /^https?:\/\//i.test(url) ? url : (root + url.replace(/^\/+/, ''));
 
+        if (this.bgm) {
+            if (this.bgmUrl !== fullUrl) {
+                this.stopBGM();
+            } else {
+                this.bgm.volume = this.clamp01(this.config.music_volume, 0.3);
+                return;
+            }
+        }
+
+        this.bgmUrl = fullUrl;
         this.bgm = new Audio(fullUrl);
         this.bgm.loop = true;
         this.bgm.volume = this.clamp01(this.config.music_volume, 0.3);
@@ -201,9 +274,89 @@ class SoundManager {
 
     stopBGM() {
         if (this.bgm) {
-            this.bgm.pause();
+            try { this.bgm.pause(); } catch (e) { }
             this.bgm = null;
+            this.bgmUrl = null;
         }
+    }
+
+    startResultsMusic() {
+        const cfg = this.config || (typeof window !== 'undefined' && window.GAME_CONFIG ? window.GAME_CONFIG : {});
+        if (!this.isResultsMusicEnabled(cfg)) {
+            this.stopResultsMusic();
+            return;
+        }
+
+        // Result screen music must play exclusively with no lobby BGM overlap
+        this.stopBGM();
+        this.resultsBgmDesired = true;
+
+        const rawUrl = String(cfg.results_music_url || 'assets/music/results_celebration.wav').trim() || 'assets/music/results_celebration.wav';
+        const root = typeof APP_ROOT !== 'undefined' ? APP_ROOT : '/';
+        const fullUrl = /^https?:\/\//i.test(rawUrl) ? rawUrl : (root + rawUrl.replace(/^\/+/, ''));
+        const vol = this.clamp01(cfg.results_music_volume, 0.45);
+
+        if (this.resultsBgm && this.resultsBgmUrl === fullUrl) {
+            this.resultsBgm.volume = vol;
+            if (this.resultsBgm.paused && this.resultsBgmDesired) {
+                this.resultsBgm.play().catch(() => this.attachResultsUnlockRetry());
+            }
+            return;
+        }
+
+        this.clearResultsBgmInstance();
+        this.resultsBgmUrl = fullUrl;
+        const audio = new Audio(fullUrl);
+        audio.loop = true;
+        audio.volume = vol;
+        this.resultsBgm = audio;
+
+        if (this.ctx && this.ctx.state === 'suspended') {
+            this.ctx.resume().catch(() => { });
+        }
+
+        audio.play().catch(() => {
+            this.attachResultsUnlockRetry();
+        });
+    }
+
+    attachResultsUnlockRetry() {
+        if (this.resultsUnlockHandler || !this.resultsBgmDesired) return;
+        const retry = () => {
+            document.removeEventListener('pointerdown', retry);
+            document.removeEventListener('touchstart', retry);
+            document.removeEventListener('keydown', retry);
+            this.resultsUnlockHandler = null;
+            if (this.resultsBgmDesired && this.resultsBgm && this.isResultsMusicEnabled()) {
+                this.resultsBgm.play().catch(() => { });
+            }
+        };
+        this.resultsUnlockHandler = retry;
+        document.addEventListener('pointerdown', retry, { once: true });
+        document.addEventListener('touchstart', retry, { once: true });
+        document.addEventListener('keydown', retry, { once: true });
+    }
+
+    clearResultsBgmInstance() {
+        if (this.resultsUnlockHandler) {
+            document.removeEventListener('pointerdown', this.resultsUnlockHandler);
+            document.removeEventListener('touchstart', this.resultsUnlockHandler);
+            document.removeEventListener('keydown', this.resultsUnlockHandler);
+            this.resultsUnlockHandler = null;
+        }
+        if (this.resultsBgm) {
+            try {
+                this.resultsBgm.pause();
+                this.resultsBgm.currentTime = 0;
+            } catch (e) { }
+            this.resultsBgm = null;
+            this.resultsBgmUrl = null;
+        }
+    }
+
+    stopResultsMusic() {
+        this.resultsBgmDesired = false;
+        this.clearResultsBgmInstance();
     }
 
     toggleBGM() {

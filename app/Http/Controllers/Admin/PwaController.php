@@ -60,7 +60,7 @@ class PwaController extends Controller
                 $masterPath = $pwaIcons->storeAndGenerate($request->file('app_icon'), $newBg, $newPad);
                 Setting::setValue('pwa_master_icon_path', $masterPath);
                 Setting::setValue('pwa_icon_version', (string) time());
-                $msg = 'App icon uploaded and all 17 responsive cross-OS icon sizes generated!';
+                $msg = 'App icon uploaded and all '.count(PwaIconService::ICON_SPECS).' responsive cross-OS icon sizes generated!';
             } elseif ($newBg !== $oldBg || $newPad !== $oldPad) {
                 $masterCandidate = public_path(Setting::getString('pwa_master_icon_path', 'assets/pwa/icon-512.png'));
                 if (File::exists($masterCandidate)) {
@@ -118,7 +118,7 @@ class PwaController extends Controller
 
         return redirect()
             ->route('admin.pwa.index')
-            ->with('msg', 'All 17 cross-OS responsive PWA icons regenerated cleanly!');
+            ->with('msg', 'All '.count(PwaIconService::ICON_SPECS).' cross-OS responsive PWA icons regenerated cleanly!');
     }
 
     public function reset(PwaIconService $pwaIcons): RedirectResponse
@@ -129,6 +129,7 @@ class PwaController extends Controller
             }
         }
 
+        Setting::setValue('pwa_icon_version', (string) time());
         Cache::forget('api:settings');
         $pwaIcons->syncStaticManifest();
 

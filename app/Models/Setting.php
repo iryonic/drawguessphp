@@ -52,6 +52,12 @@ class Setting extends Model
                 'default_volume' => '0.85',
                 'badge' => 'GUESS',
             ],
+            'chat' => [
+                'label' => 'Chat Message Blip',
+                'description' => 'Subtle sound played for all players whenever someone sends a chat message',
+                'default_volume' => '0.55',
+                'badge' => 'CHAT',
+            ],
             'start' => [
                 'label' => 'Game & Turn Start',
                 'description' => 'Upbeat jingle when entering a room or starting a drawing turn',
@@ -184,8 +190,12 @@ class Setting extends Model
             // Theme & Visual Customization
             'theme_bg_color' => '#fdfbf7',
             'theme_bg_pattern' => 'dots',
+            'theme_pattern_color' => '#cbd5e1',
+            'theme_pattern_size' => '24',
             'theme_ink_color' => '#1e1e1e',
             'theme_card_bg' => '#ffffff',
+            'theme_input_bg' => '#f8f9fa',
+            'theme_avatar_selected_bg' => '#b9f6ca',
             'theme_accent_yellow' => '#ffeb3b',
             'theme_accent_blue' => '#4fc3f7',
             'theme_accent_pink' => '#ff80ab',
@@ -193,8 +203,10 @@ class Setting extends Model
             'theme_accent_purple' => '#ce93d8',
             'theme_accent_orange' => '#ffb74d',
             'theme_font_family' => 'Fredoka',
+            'theme_mono_font' => 'JetBrains Mono',
             'theme_border_width' => '3',
             'theme_card_radius' => '24',
+            'theme_btn_radius' => '14',
             'theme_shadow_depth' => '8',
             'brand_logo_url' => '',
             'brand_favicon_url' => '',
@@ -202,20 +214,31 @@ class Setting extends Model
 
             // Gameplay Canvas & Lobby Customization
             'game_palette_colors' => '#000000,#64748b,#ef4444,#f97316,#facc15,#84cc16,#22c55e,#06b6d4,#3b82f6,#6366f1,#a855f7,#ec4899,#78350f,#ffffff',
+            'game_canvas_bg' => '#ffffff',
             'game_min_brush_size' => '1',
             'game_max_brush_size' => '40',
             'game_default_brush_size' => '5',
             'game_enable_fill' => '1',
             'game_enable_eraser' => '1',
+            'game_enable_shapes' => '1',
             'game_enable_undo' => '1',
+            'game_enable_clear' => '1',
+            'game_enable_download' => '1',
+            'game_show_confetti' => '1',
             'game_reaction_emojis' => '😂,❤️,😮,👏',
             'lobby_round_options' => '2,3,5,8',
             'lobby_duration_options' => '30,60,90,120',
 
-            // Extended Audio Customization
+            // Extended Audio & Gameplay Features Synchronization
             'music_play_scope' => 'breaks',
             'sfx_profile' => 'playful',
             'results_music_mode' => 'pause_bgm',
+            'results_music_enabled' => '1',
+            'results_music_url' => 'assets/music/results_celebration.wav',
+            'results_music_volume' => '0.45',
+            'chat_sfx_mode' => 'enabled',
+            'skip_turn_enabled' => '1',
+            'results_countdown_seconds' => '15',
 
             // PWA & Cross-OS App Icons
             'pwa_enabled' => '1',
@@ -410,6 +433,53 @@ class Setting extends Model
         }
 
         return Cache::remember('api:settings', 300, static fn (): array => static::allWithDefaults());
+    }
+
+    public static function normalizeChatSfxMode(string $mode): string
+    {
+        $clean = strtolower(trim($mode));
+
+        return in_array($clean, ['enabled', 'disabled', 'hidden'], true) ? $clean : 'enabled';
+    }
+
+    /**
+     * Build sanitized live gameplay, audio, and feature settings synchronized with active game rooms.
+     *
+     * @return array<string, mixed>
+     */
+    public static function liveFeatureConfig(): array
+    {
+        $chatMode = static::normalizeChatSfxMode(static::getString('chat_sfx_mode', 'enabled'));
+        $chatCueAllowed = $chatMode === 'enabled' && static::getBool('sfx_cue_chat_enabled', true);
+
+        $payload = [
+            'skip_turn_enabled' => static::getBool('skip_turn_enabled', true),
+            'reactions_enabled' => static::getBool('reactions_enabled', true),
+            'hints_enabled' => static::getBool('hints_enabled', true),
+            'chat_sfx_mode' => $chatMode,
+            'sfx_enabled' => static::getString('sfx_enabled', '1'),
+            'sfx_volume' => static::getString('sfx_volume', '0.8'),
+            'sfx_profile' => static::getString('sfx_profile', 'playful'),
+            'lobby_music_enabled' => static::getString('lobby_music_enabled', '1'),
+            'lobby_music_url' => static::getString('lobby_music_url', 'assets/music/lobby_1771165382.mp3'),
+            'music_volume' => static::getString('music_volume', '0.3'),
+            'music_play_scope' => static::getString('music_play_scope', 'breaks'),
+            'results_music_enabled' => static::getBool('results_music_enabled', true),
+            'results_music_url' => static::getString('results_music_url', 'assets/music/results_celebration.wav'),
+            'results_music_volume' => static::getString('results_music_volume', '0.45'),
+            'results_music_mode' => static::getString('results_music_mode', 'pause_bgm'),
+            'results_countdown_seconds' => max(5, min(180, static::getInt('results_countdown_seconds', 15))),
+        ];
+
+        foreach (static::soundCues() as $cueKey => $meta) {
+            $payload["sfx_cue_{$cueKey}_enabled"] = $cueKey === 'chat'
+                ? ($chatCueAllowed ? '1' : '0')
+                : static::getString("sfx_cue_{$cueKey}_enabled", '1');
+            $payload["sfx_cue_{$cueKey}_url"] = static::getString("sfx_cue_{$cueKey}_url", '');
+            $payload["sfx_cue_{$cueKey}_volume"] = static::getString("sfx_cue_{$cueKey}_volume", $meta['default_volume']);
+        }
+
+        return $payload;
     }
 
     public static function getString(string $key, string $default = ''): string

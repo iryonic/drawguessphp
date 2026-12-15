@@ -121,6 +121,23 @@ class Round extends Model
         ));
     }
 
+    public static function syncActiveGameOverDeadlines(int $countdownSeconds): void
+    {
+        $clamped = max(5, min(180, $countdownSeconds));
+        $now = now();
+
+        static::query()
+            ->where('status', RoundStatus::GameOver)
+            ->get()
+            ->each(static function (self $round) use ($clamped, $now): void {
+                $base = $round->start_time ?? $now;
+                $round->update([
+                    'start_time' => $base,
+                    'end_time' => $base->copy()->addSeconds($clamped),
+                ]);
+            });
+    }
+
     public function secretWordText(): string
     {
         $custom = trim((string) ($this->custom_word ?? ''));

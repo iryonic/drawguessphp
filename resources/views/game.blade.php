@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
     @include('partials.pwa_head')
     <title>{{ $settings['site_name'] ?? 'Draw & Guess' }} - Play Time!</title>
     <script src="https://cdn.tailwindcss.com"></script>
@@ -17,12 +17,22 @@
             $reactionEmojis = \App\Models\Setting::reactionEmojis();
             $rawGameLogo = trim((string) ($settings['brand_logo_url'] ?? ''));
             $gameLogoSrc = $rawGameLogo === '' ? '' : (preg_match('/^https?:\/\//i', $rawGameLogo) ? $rawGameLogo : asset(ltrim($rawGameLogo, '/')));
+            $gameConfigPayload = [
+                'defaultBrushSize' => $defBrush,
+                'defaultColor' => $defaultDrawColor,
+                'canvasBg' => (string) ($settings['game_canvas_bg'] ?? '#ffffff'),
+                'enableDownload' => ($settings['game_enable_download'] ?? '1') === '1',
+                'showConfetti' => ($settings['game_show_confetti'] ?? '1') === '1',
+                'skipTurnEnabled' => ($settings['skip_turn_enabled'] ?? '1') === '1',
+                'chatSfxMode' => \App\Models\Setting::normalizeChatSfxMode((string) ($settings['chat_sfx_mode'] ?? 'enabled')),
+                'resultsMusicEnabled' => ($settings['results_music_enabled'] ?? '1') === '1',
+                'resultsMusicUrl' => (string) ($settings['results_music_url'] ?? 'assets/music/results_celebration.wav'),
+                'resultsMusicVolume' => (float) ($settings['results_music_volume'] ?? 0.45),
+                'resultsCountdownSeconds' => max(5, min(180, (int) ($settings['results_countdown_seconds'] ?? 15))),
+            ];
         @endphp
         const APP_ROOT = @json(rtrim(url('/'), '/') . '/');
-        window.GAME_CONFIG = @json([
-            'defaultBrushSize' => $defBrush,
-            'defaultColor' => $defaultDrawColor,
-        ]);
+        window.GAME_CONFIG = @json($gameConfigPayload);
     </script>
     <script src="{{ asset('js/pwa.js') }}?v={{ filemtime(public_path('js/pwa.js')) }}"></script>
     <script>
@@ -188,6 +198,41 @@
         #mobile-panel.mobile-panel-collapsed {
             height: 0px !important;
             border-top-width: 0px !important;
+        }
+        @media (max-width: 1023px) {
+            body.mobile-kb-open header {
+                padding-top: 0.25rem !important;
+                padding-bottom: 0.25rem !important;
+            }
+            body.mobile-kb-open header > div {
+                row-gap: 0.25rem !important;
+            }
+            body.mobile-kb-open #floating-word-hud > div {
+                padding-top: 0.2rem !important;
+                padding-bottom: 0.2rem !important;
+            }
+            body.mobile-kb-open #canvas-container {
+                padding: 0.35rem !important;
+            }
+            body.mobile-kb-open #view-draw {
+                min-height: 140px;
+            }
+            body.mobile-kb-open #mobile-panel {
+                height: clamp(86px, 24dvh, 114px) !important;
+                min-height: 84px;
+            }
+            body.mobile-kb-open #chat-box-mobile {
+                padding: 0.35rem 0.6rem !important;
+            }
+            body.mobile-kb-open #mobile-chat-form-wrap {
+                padding: 0.35rem 0.5rem !important;
+            }
+            body.mobile-kb-open #mobile-bottom-nav {
+                display: none !important;
+            }
+            body.mobile-kb-open #kb-dismiss-btn {
+                display: inline-flex !important;
+            }
         }
 
         /* Results Screen Animations */
@@ -449,16 +494,18 @@
                                         <span class="tool-btn-label">Fill</span>
                                     </button>
                                 @endif
-                                <div class="w-px h-5 bg-ink/15 mx-0.5 shrink-0"></div>
-                                <button type="button" onclick="setTool('line')" data-tool="line" class="tool-btn px-2 py-1.5 rounded-lg hover:bg-white text-xs font-bold flex items-center justify-center shrink-0" title="Line (L)" aria-label="Line tool">
-                                    <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24"><line x1="5" y1="19" x2="19" y2="5" stroke-linecap="round"/></svg>
-                                </button>
-                                <button type="button" onclick="setTool('rect')" data-tool="rect" class="tool-btn px-2 py-1.5 rounded-lg hover:bg-white text-xs font-bold flex items-center justify-center shrink-0" title="Rectangle (R)" aria-label="Rectangle tool">
-                                    <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="1.5"/></svg>
-                                </button>
-                                <button type="button" onclick="setTool('circle')" data-tool="circle" class="tool-btn px-2 py-1.5 rounded-lg hover:bg-white text-xs font-bold flex items-center justify-center shrink-0" title="Circle (C)" aria-label="Circle tool">
-                                    <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg>
-                                </button>
+                                @if(($settings['game_enable_shapes'] ?? '1') === '1')
+                                    <div class="w-px h-5 bg-ink/15 mx-0.5 shrink-0"></div>
+                                    <button type="button" onclick="setTool('line')" data-tool="line" class="tool-btn px-2 py-1.5 rounded-lg hover:bg-white text-xs font-bold flex items-center justify-center shrink-0" title="Line (L)" aria-label="Line tool">
+                                        <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24"><line x1="5" y1="19" x2="19" y2="5" stroke-linecap="round"/></svg>
+                                    </button>
+                                    <button type="button" onclick="setTool('rect')" data-tool="rect" class="tool-btn px-2 py-1.5 rounded-lg hover:bg-white text-xs font-bold flex items-center justify-center shrink-0" title="Rectangle (R)" aria-label="Rectangle tool">
+                                        <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="1.5"/></svg>
+                                    </button>
+                                    <button type="button" onclick="setTool('circle')" data-tool="circle" class="tool-btn px-2 py-1.5 rounded-lg hover:bg-white text-xs font-bold flex items-center justify-center shrink-0" title="Circle (C)" aria-label="Circle tool">
+                                        <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg>
+                                    </button>
+                                @endif
                             </div>
 
                             <div class="flex items-center gap-1 shrink-0">
@@ -467,9 +514,11 @@
                                         <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 14L4 9l5-5"/><path stroke-linecap="round" stroke-linejoin="round" d="M4 9h10.5a5.5 5.5 0 015.5 5.5v0a5.5 5.5 0 01-5.5 5.5H11"/></svg>
                                     </button>
                                 @endif
-                                <button type="button" onclick="clearCanvasAction()" class="w-9 h-9 rounded-xl border-2 border-ink bg-red-50 hover:bg-pop-red text-xs font-bold flex items-center justify-center shadow-[2px_2px_0px_#1e1e1e] active:translate-y-0.5 transition-colors" title="Clear canvas" aria-label="Clear canvas">
-                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path stroke-linecap="round" stroke-linejoin="round" d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6m5 0V4a1 1 0 011-1h2a1 1 0 011 1v2"/></svg>
-                                </button>
+                                @if(($settings['game_enable_clear'] ?? '1') === '1')
+                                    <button type="button" onclick="clearCanvasAction()" class="w-9 h-9 rounded-xl border-2 border-ink bg-red-50 hover:bg-pop-red text-xs font-bold flex items-center justify-center shadow-[2px_2px_0px_#1e1e1e] active:translate-y-0.5 transition-colors" title="Clear canvas" aria-label="Clear canvas">
+                                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path stroke-linecap="round" stroke-linejoin="round" d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6m5 0V4a1 1 0 011-1h2a1 1 0 011 1v2"/></svg>
+                                    </button>
+                                @endif
                             </div>
                         </div>
                     </div>
@@ -492,9 +541,17 @@
 
         <!-- Sidebar Right: Chat (Desktop) -->
         <aside id="view-chat" class="hidden lg:flex w-72 xl:w-80 bg-white border-l-[3px] border-ink flex-col min-h-0 shrink-0">
-            <div class="px-4 py-3 bg-pop-pink border-b-[2.5px] border-ink font-black text-xs uppercase tracking-widest flex items-center justify-between">
+            <div class="px-4 py-3 bg-pop-pink border-b-[2.5px] border-ink font-black text-xs uppercase tracking-widest flex items-center justify-between gap-2">
                 <span>Chat &amp; Guesses</span>
-                <span class="font-mono text-[10px] bg-white px-2 py-0.5 rounded border border-ink">Live</span>
+                <div class="flex items-center gap-1.5 shrink-0">
+                    @php $initChatSfxMode = $gameConfigPayload['chatSfxMode']; @endphp
+                    <button type="button" id="chat-sfx-btn-desktop" onclick="toggleChatSfxUI()"
+                        title="Toggle chat message sound" aria-label="Toggle chat message sound"
+                        class="{{ $initChatSfxMode === 'hidden' ? 'hidden' : '' }} font-mono text-[11px] bg-white hover:bg-pop-yellow px-1.5 py-0.5 rounded border border-ink leading-none transition-colors">
+                        {{ $initChatSfxMode === 'disabled' ? '🔕' : '🔔' }}
+                    </button>
+                    <span class="font-mono text-[10px] bg-white px-2 py-0.5 rounded border border-ink">Live</span>
+                </div>
             </div>
             <div id="chat-box" class="flex-1 overflow-y-auto p-3.5 space-y-2.5 flex flex-col-reverse chat-pattern no-scrollbar"></div>
             <div class="p-3 border-t-[2.5px] border-ink bg-white">
@@ -516,17 +573,19 @@
             </div>
             <div id="view-chat-mobile" class="flex flex-1 flex-col overflow-hidden min-h-0">
                 <div id="chat-box-mobile" class="flex-1 overflow-y-auto p-3 space-y-2 flex flex-col-reverse chat-pattern no-scrollbar"></div>
-                <div class="p-2.5 border-t-2 border-ink bg-white shrink-0">
-                    <form onsubmit="sendChatMobile(event)" class="flex gap-2">
-                        <input type="text" id="chat-input-mobile" class="flex-1 border-[2.5px] border-ink rounded-xl px-3 py-2 font-bold outline-none text-sm" placeholder="Type guess or chat..." autocomplete="off">
-                        <button type="submit" id="chat-send-btn-mobile" class="neo-btn bg-pop-pink px-4 py-2 rounded-xl font-black text-xs shrink-0">Send</button>
+                <div id="mobile-chat-form-wrap" class="p-2.5 border-t-2 border-ink bg-white shrink-0">
+                    <form onsubmit="sendChatMobile(event)" class="flex items-center gap-1.5 sm:gap-2">
+                        <input type="text" id="chat-input-mobile" enterkeyhint="send" class="flex-1 min-w-0 border-[2.5px] border-ink rounded-xl px-3 py-2 font-bold outline-none text-base leading-tight" placeholder="Type guess or chat..." autocomplete="off">
+                        <button type="submit" id="chat-send-btn-mobile" onmousedown="event.preventDefault()" class="neo-btn bg-pop-pink px-3.5 py-2 rounded-xl font-black text-xs shrink-0">Send</button>
+                        <button type="button" id="chat-sfx-btn-mobile" onclick="toggleChatSfxUI()" onmousedown="event.preventDefault()" title="Toggle chat message sound" aria-label="Toggle chat message sound" class="{{ $initChatSfxMode === 'hidden' ? 'hidden' : 'inline-flex' }} neo-btn bg-white hover:bg-pop-yellow w-9 h-9 rounded-xl font-black text-sm items-center justify-center shrink-0">{{ $initChatSfxMode === 'disabled' ? '🔕' : '🔔' }}</button>
+                        <button type="button" id="kb-dismiss-btn" onclick="dismissMobileKeyboard()" title="Hide keyboard" aria-label="Hide keyboard" class="hidden neo-btn bg-paper hover:bg-pop-yellow w-9 h-9 rounded-xl font-black text-sm items-center justify-center shrink-0">&darr;</button>
                     </form>
                 </div>
             </div>
         </div>
 
         <!-- Mobile Bottom Nav -->
-        <nav class="lg:hidden h-[var(--nav-h)] bg-paper border-t-[3px] border-ink flex items-stretch gap-1.5 px-2 py-1.5 z-50 relative shrink-0">
+        <nav id="mobile-bottom-nav" class="lg:hidden h-[var(--nav-h)] bg-paper border-t-[3px] border-ink flex items-stretch gap-1.5 px-2 py-1.5 z-50 relative shrink-0">
             <button type="button" onclick="switchTab('rank')" id="tab-rank" class="tab-btn flex-1 flex items-center justify-center gap-1.5 rounded-xl border-2 border-ink/20 text-gray-600 font-bold">
                 <svg class="tab-icon w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path stroke-linecap="round" stroke-linejoin="round" d="M23 21v-2a4 4 0 00-3-3.87m-4-12a4 4 0 010 7.75"/></svg>
                 <span class="tab-label text-xs font-black">Players</span>
@@ -584,7 +643,7 @@
                                     <div id="winner-2-score" class="font-mono font-black text-base sm:text-xl md:text-2xl text-ink tabular-nums">0</div>
                                     <div class="text-[9px] sm:text-[10px] font-black uppercase tracking-widest text-ink/50 mt-0.5">pts</div>
                                 </div>
-                                <div class="font-black text-xl sm:text-3xl text-ink/15 leading-none select-none">2</div>
+                                <div class="font-black text-2xl sm:text-3xl text-ink leading-none select-none">2</div>
                             </div>
                         </div>
 
@@ -604,7 +663,7 @@
                                     <div id="winner-1-score" class="font-mono font-black text-lg sm:text-2xl md:text-3xl text-ink tabular-nums">0</div>
                                     <div class="text-[9px] sm:text-[10px] font-black uppercase tracking-widest text-ink/60 mt-0.5">pts</div>
                                 </div>
-                                <div class="font-black text-3xl sm:text-5xl text-ink/15 leading-none select-none">1</div>
+                                <div class="font-black text-3xl sm:text-5xl text-ink leading-none select-none">1</div>
                             </div>
                         </div>
 
@@ -623,7 +682,7 @@
                                     <div id="winner-3-score" class="font-mono font-black text-sm sm:text-lg md:text-xl text-ink tabular-nums">0</div>
                                     <div class="text-[9px] sm:text-[10px] font-black uppercase tracking-widest text-ink/50 mt-0.5">pts</div>
                                 </div>
-                                <div class="font-black text-lg sm:text-2xl text-ink/15 leading-none select-none">3</div>
+                                <div class="font-black text-xl sm:text-2xl text-ink leading-none select-none">3</div>
                             </div>
                         </div>
 
@@ -665,12 +724,13 @@
                         <button id="results-play-again-btn" onclick="startGame()" class="hidden neo-btn flex-1 bg-pop-green hover:bg-green-300 px-5 py-3 sm:py-3.5 rounded-xl sm:rounded-2xl font-black uppercase tracking-wider text-sm sm:text-base text-ink">
                             Play Again 🔄
                         </button>
-                        <button onclick="returnToLobby()" class="neo-btn flex-1 bg-white hover:bg-pop-yellow px-5 py-3 sm:py-3.5 rounded-xl sm:rounded-2xl font-black uppercase tracking-wider text-sm sm:text-base text-ink">
-                            Return to Lobby 🏠
+                        <button id="results-return-btn" onclick="returnToLobby()" class="neo-btn flex-1 bg-white hover:bg-pop-yellow px-5 py-3 sm:py-3.5 rounded-xl sm:rounded-2xl font-black uppercase tracking-wider text-sm sm:text-base text-ink flex items-center justify-center gap-2">
+                            <span id="results-return-label">Return to Lobby 🏠</span>
+                            <span id="results-return-countdown" class="font-mono text-xs sm:text-sm font-black px-2 py-0.5 rounded-lg bg-pop-yellow border-2 border-ink tabular-nums">{{ $gameConfigPayload['resultsCountdownSeconds'] }}s</span>
                         </button>
                     </div>
                     <p id="results-wait-note" class="hidden text-[11px] font-bold text-ink/50 text-center mt-2.5">
-                        Waiting for the host to start another match or return to lobby
+                        Returning everyone to the lobby automatically unless the host starts another match
                     </p>
                 </div>
 
@@ -679,28 +739,7 @@
     </div>
 
     <!-- Scripts -->
-    @if(($settings['cms_show_pwa_prompt'] ?? '1') === '1')
-    <!-- PWA Install Prompt -->
-    <div id="pwa-install-prompt" class="fixed bottom-16 lg:bottom-6 left-4 right-4 md:left-auto md:right-10 md:w-96 z-[200] hidden">
-        <div class="bg-pop-yellow border-[3.5px] border-ink rounded-[1.5rem] p-5 shadow-[10px_10px_0px_#1e1e1e] transform transition-all flex flex-col gap-4">
-            <div class="flex items-center gap-4">
-                <div class="w-12 h-12 bg-white border-[2.5px] border-ink rounded-xl flex items-center justify-center text-3xl shadow-[3px_3px_0px_#000]">
-                    🖊️
-                </div>
-                <div class="flex-1">
-                    <h3 class="font-black text-sm uppercase tracking-tight leading-none mb-1">{{ $settings['cms_pwa_title'] ?? 'Install DrawGuess' }}</h3>
-                    <p class="text-[10px] font-bold text-ink/60 leading-snug">{{ $settings['cms_pwa_desc'] ?? 'Add to home screen for instant full screen play!' }}</p>
-                </div>
-                <button id="pwa-close" class="text-xl font-black opacity-30 hover:opacity-100">×</button>
-            </div>
-            <div class="flex gap-3">
-                <button id="pwa-install-btn" class="flex-1 bg-ink text-white font-black py-3 rounded-xl text-xs uppercase tracking-widest hover:bg-gray-800 transition-colors shadow-[3px_3px_0px_rgba(255,255,255,0.2)] active:translate-y-0.5">
-                    Install Now 🚀
-                </button>
-            </div>
-        </div>
-    </div>
-    @endif
+    @include('partials.pwa_install_prompt')
 
     <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.2/dist/confetti.browser.min.js"></script>
     <script src="{{ asset('js/dialog.js') }}?v={{ filemtime(public_path('js/dialog.js')) }}"></script>

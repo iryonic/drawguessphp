@@ -3,14 +3,11 @@
  * Enhanced caching strategy with automatic updates.
  */
 
-const CACHE_VERSION = 'v20261213-3';
+const CACHE_VERSION = 'v20261213-5';
 const CACHE_NAME = 'draw-guess-' + CACHE_VERSION;
 
 const STATIC_ASSETS = [
-    './',
-    'manifest.webmanifest',
-    'assets/pwa/icon-192x192.png',
-    'assets/pwa/icon-512x512.png'
+    './'
 ];
 
 // 1. Install - Pre-cache critical assets
@@ -40,6 +37,30 @@ self.addEventListener('activate', event => {
     );
 });
 
+self.addEventListener('message', event => {
+    if (!event.data || event.data.type !== 'PURGE_PWA_ICONS') {
+        return;
+    }
+
+    event.waitUntil(
+        caches.keys().then(keys =>
+            Promise.all(
+                keys.map(key =>
+                    caches.open(key).then(cache =>
+                        cache.keys().then(requests =>
+                            Promise.all(
+                                requests
+                                    .filter(req => req.url.includes('/assets/pwa/') || req.url.includes('/favicon.ico') || req.url.includes('manifest'))
+                                    .map(req => cache.delete(req))
+                            )
+                        )
+                    )
+                )
+            )
+        )
+    );
+});
+
 // 3. Fetch Strategy: Network First for PHP/API, Stale-While-Revalidate for Assets
 self.addEventListener('fetch', event => {
     const url = new URL(event.request.url);
@@ -49,8 +70,29 @@ self.addEventListener('fetch', event => {
         return;
     }
 
-    // NETWORK ONLY: API and Admin calls
-    if (url.pathname.includes('/api/') || url.pathname.includes('/admin')) {
+    // NETWORK ONLY: API, Admin calls, and Web App Manifests (must never serve stale icons/metadata)
+    if (
+        url.pathname.includes('/api/') ||
+        url.pathname.includes('/admin') ||
+        url.pathname.endsWith('.webmanifest') ||
+        url.pathname.endsWith('/manifest.json')
+    ) {
+        return;
+    }
+
+    // NETWORK FIRST: PWA app icons & favicon.ico so newly uploaded icons take effect immediately
+    if (url.pathname.includes('/assets/pwa/') || url.pathname.endsWith('/favicon.ico')) {
+        event.respondWith(
+            fetch(event.request, { cache: 'no-cache' })
+                .then(networkResponse => {
+                    if (networkResponse && networkResponse.status === 200) {
+                        const copy = networkResponse.clone();
+                        caches.open(CACHE_NAME).then(cache => cache.put(event.request, copy));
+                    }
+                    return networkResponse;
+                })
+                .catch(() => caches.match(event.request))
+        );
         return;
     }
 

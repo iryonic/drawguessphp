@@ -48,7 +48,10 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>@yield('title', 'Admin Studio') - {{ $siteTitle }}</title>
-    <link rel="shortcut icon" href="{{ asset('assets/pwa/favicon.png') }}" type="image/png">
+    @php $adminPwaV = (string) ($studioSettings['pwa_icon_version'] ?? '1'); @endphp
+    <link rel="icon" type="image/png" sizes="32x32" href="{{ asset('assets/pwa/favicon-32x32.png') }}?v={{ $adminPwaV }}">
+    <link rel="shortcut icon" href="{{ asset('assets/pwa/favicon.png') }}?v={{ $adminPwaV }}" type="image/png">
+    <link rel="apple-touch-icon" href="{{ asset('assets/pwa/apple-touch-icon.png') }}?v={{ $adminPwaV }}">
     <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
     <script src="https://cdn.tailwindcss.com"></script>
     <script>

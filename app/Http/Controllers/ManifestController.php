@@ -12,7 +12,11 @@ class ManifestController extends Controller
         return response()->json(
             $pwaIcons->buildManifestPayload(),
             200,
-            ['Content-Type' => 'application/manifest+json; charset=UTF-8'],
+            [
+                'Content-Type' => 'application/manifest+json; charset=UTF-8',
+                'Cache-Control' => 'no-store, no-cache, must-revalidate, max-age=0',
+                'Pragma' => 'no-cache',
+            ],
         );
     }
 }

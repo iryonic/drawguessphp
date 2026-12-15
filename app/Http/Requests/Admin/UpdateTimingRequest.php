@@ -23,6 +23,7 @@ class UpdateTimingRequest extends FormRequest
             'choosing_duration' => ['required', 'integer', 'min:5', 'max:90'],
             'countdown_duration' => ['required', 'integer', 'min:0', 'max:15'],
             'round_end_duration' => ['required', 'integer', 'min:3', 'max:45'],
+            'results_countdown_seconds' => ['nullable', 'integer', 'min:5', 'max:180'],
             'countdown_warning_seconds' => ['required', 'integer', 'min:0', 'max:30'],
 
             'hints_enabled' => ['nullable'],

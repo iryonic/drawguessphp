@@ -74,7 +74,7 @@
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-gray-200 pb-3">
                 <div>
                     <h2 class="text-base font-bold">Master App Icon Upload &amp; Adaptive Generator</h2>
-                    <p class="text-xs text-gray-500 font-medium">Upload one PNG/JPG/WebP (512×512+ recommended). Automatically generates 17 responsive OS icon sizes.</p>
+                    <p class="text-xs text-gray-500 font-medium">Upload one PNG/JPG/WebP (512×512+ recommended). Automatically generates {{ count($inventory) }} responsive OS icon sizes.</p>
                 </div>
                 <span class="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-pop-purple/50 border border-ink self-start">v{{ $pwaV }}</span>
             </div>
@@ -88,7 +88,7 @@
                     <input type="file" id="app_icon" name="app_icon" accept="image/png,image/jpeg,image/webp,image/gif"
                            onchange="previewUploadedIcon(this)"
                            class="block w-full text-xs text-gray-600 file:mr-3 file:py-2 file:px-3.5 file:rounded-xl file:border-2 file:border-ink file:text-xs file:font-bold file:bg-pop-yellow hover:file:bg-amber-300 cursor-pointer">
-                    <p class="text-[11px] text-gray-500 font-medium">Non-square uploads are center-cropped automatically. Transparent icons receive crisp opaque backing on iOS &amp; Android adaptive masks.</p>
+                    <p class="text-[11px] text-gray-500 font-medium">Non-square uploads are center-cropped automatically. Also writes <span class="font-mono">public/favicon.ico</span> and updates manifest icons immediately (already-installed OS Home Screen / Desktop shortcuts refresh after reinstalling the app).</p>
                 </div>
             </div>
 

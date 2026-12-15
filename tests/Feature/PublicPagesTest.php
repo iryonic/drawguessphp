@@ -126,6 +126,9 @@ class PublicPagesTest extends TestCase
 
         $response->assertOk()
             ->assertDontSee('user-scalable=no', false)
+            ->assertSee('interactive-widget=resizes-content', false)
+            ->assertSee('mobile-bottom-nav', false)
+            ->assertSee('kb-dismiss-btn', false)
             ->assertSee('window.GAME_CONFIG', false)
             ->assertSee('data-color="#000000"', false)
             ->assertSee('data-emoji="😂"', false)
@@ -137,7 +140,11 @@ class PublicPagesTest extends TestCase
             ->assertSee('data-tool="rect"', false)
             ->assertSee('data-tool="circle"', false)
             ->assertSee('palette-scroll-track', false)
-            ->assertSee('data-brush-preset', false);
+            ->assertSee('data-brush-preset', false)
+            ->assertSee('chat-sfx-btn-desktop', false)
+            ->assertSee('chat-sfx-btn-mobile', false)
+            ->assertSee('results-return-countdown', false)
+            ->assertSee('pwa-install-prompt', false);
 
         $this->get('/')
             ->assertOk()
@@ -152,6 +159,11 @@ class PublicPagesTest extends TestCase
             ->assertSee('sizes="16x16"', false)
             ->assertSee('sizes="192x192"', false)
             ->assertSee('window.PWA_CONFIG', false)
+            ->assertSee('pwa-install-prompt', false)
+            ->assertSee('pwa-install-btn', false)
+            ->assertSee('pwa-live-icon-img', false)
+            ->assertDontSee('pwa-install-modal', false)
+            ->assertDontSee('pwa-install-progress-bar', false)
             ->assertSee('lobby-quickplay-btn', false)
             ->assertSee('public-rooms-panel', false)
             ->assertSee('crs-visibility-section', false);

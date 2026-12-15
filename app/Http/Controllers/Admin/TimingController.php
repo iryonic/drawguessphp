@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\UpdateTimingRequest;
+use App\Models\Round;
 use App\Models\Setting;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Cache;
@@ -23,6 +24,7 @@ class TimingController extends Controller
         'choosing_duration',
         'countdown_duration',
         'round_end_duration',
+        'results_countdown_seconds',
         'countdown_warning_seconds',
         'hints_enabled',
         'first_hint_percent',
@@ -70,6 +72,14 @@ class TimingController extends Controller
         $kickTimeout = (int) $validated['player_timeout_seconds'];
         $purgeSeconds = max($kickTimeout + 30, (int) $validated['stale_player_purge_seconds']);
         $validated['stale_player_purge_seconds'] = $purgeSeconds;
+
+        if (array_key_exists('results_countdown_seconds', $validated) && $validated['results_countdown_seconds'] !== null) {
+            $resultsCountdown = max(5, min(180, (int) $validated['results_countdown_seconds']));
+            $validated['results_countdown_seconds'] = $resultsCountdown;
+            Round::syncActiveGameOverDeadlines($resultsCountdown);
+        } else {
+            unset($validated['results_countdown_seconds']);
+        }
 
         foreach ($validated as $key => $value) {
             Setting::setValue($key, (string) $value);
