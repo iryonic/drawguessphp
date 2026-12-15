@@ -26,7 +26,12 @@ class PublicPagesTest extends TestCase
             ->assertSee('invite-banner');
         $this->get('/home')->assertOk()->assertSee('Create Room');
         $this->get('/lobby')->assertOk()->assertSee('NICKNAME');
-        $this->get('/how-to-play')->assertOk()->assertSee('5–40 pts')->assertSee('+15 pts each');
+        $this->get('/how-to-play')
+            ->assertOk()
+            ->assertSee('5–40 pts')
+            ->assertSee('+15 pts each')
+            ->assertSee('.fun-card:not(.bg-ink)', false)
+            ->assertSee('.fun-card.bg-ink', false);
         $this->get('/feedback')->assertOk()->assertSee('FEEDBACK')->assertSee('Back to Lobby')->assertSee('dialog.js');
         $this->get('/room/abc12')
             ->assertOk()

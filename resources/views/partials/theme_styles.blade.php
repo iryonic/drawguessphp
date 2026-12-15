@@ -113,6 +113,8 @@
     }
 
     .bg-paper { background-color: var(--theme-bg) !important; }
+    .bg-ink,
+    .fun-card.bg-ink { background-color: var(--theme-ink) !important; }
     .text-ink { color: var(--theme-ink) !important; }
     .border-ink { border-color: var(--theme-ink) !important; }
 
@@ -123,9 +125,13 @@
     .bg-pop-purple { background-color: var(--theme-purple) !important; }
     .bg-pop-orange { background-color: var(--theme-orange) !important; }
 
+    .fun-card:not(.bg-ink):not([class*="bg-pop-"]),
+    .results-card:not(.bg-ink):not([class*="bg-pop-"]) {
+        background: var(--theme-card-bg) !important;
+    }
+
     .fun-card,
     .results-card {
-        background: var(--theme-card-bg) !important;
         border: var(--theme-border-w) solid var(--theme-ink) !important;
         border-radius: var(--theme-radius) !important;
         box-shadow: var(--theme-shadow) var(--theme-shadow) 0px var(--theme-ink) !important;

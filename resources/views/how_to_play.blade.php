@@ -37,7 +37,8 @@
             background-position: 0 0, 12px 12px;
             color: #1e1e1e;
         }
-        .fun-card { background: white; border: 3px solid #1e1e1e; box-shadow: 7px 7px 0px #1e1e1e; border-radius: 1.5rem; }
+        .fun-card { border: 3px solid #1e1e1e; box-shadow: 7px 7px 0px #1e1e1e; border-radius: 1.5rem; }
+        .fun-card:not(.bg-ink):not([class*="bg-pop-"]) { background: white; }
         .fun-card-flat { background: white; border: 2.5px solid #1e1e1e; border-radius: 1.1rem; }
         .marker-highlight { position: relative; white-space: nowrap; font-weight: 900; z-index: 1; }
         .marker-highlight::before { content: ''; position: absolute; bottom: 4px; left: -3px; right: -3px; height: 10px; background: #ffeb3b; z-index: -1; transform: rotate(-1deg); border-radius: 3px; }
