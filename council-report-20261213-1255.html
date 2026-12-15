@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LLM Council Report — DrawGuess Laravel Audit</title>
+    <style>
+        :root {
+            --bg: #f8fafc;
+            --surface: #ffffff;
+            --border: #e2e8f0;
+            --text: #0f172a;
+            --muted: #475569;
+            --subtle: #64748b;
+            --accent-verdict: #1d4ed8;
+            --accent-first: #b45309;
+            --bg-verdict: #eff6ff;
+            --bg-first: #fffbeb;
+            --contrarian: #dc2626;
+            --first-principles: #7c3aed;
+            --expansionist: #059669;
+            --outsider: #d97706;
+            --executor: #2563eb;
+        }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            padding: 32px 20px 64px;
+            background: var(--bg);
+            color: var(--text);
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            line-height: 1.6;
+        }
+        .container {
+            max-width: 960px;
+            margin: 0 auto;
+        }
+        header {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 24px 28px;
+            margin-bottom: 24px;
+        }
+        .eyebrow {
+            font-size: 12px;
+            font-weight: 700;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            color: var(--subtle);
+            margin-bottom: 6px;
+        }
+        h1 {
+            margin: 0 0 12px;
+            font-size: 24px;
+            line-height: 1.25;
+        }
+        .question-box {
+            background: #f1f5f9;
+            border-left: 4px solid #334155;
+            padding: 12px 16px;
+            border-radius: 0 8px 8px 0;
+            font-size: 15px;
+            color: var(--text);
+        }
+        .meta {
+            margin-top: 12px;
+            font-size: 13px;
+            color: var(--subtle);
+        }
+        section.card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 24px 28px;
+            margin-bottom: 24px;
+        }
+        h2 {
+            margin: 0 0 16px;
+            font-size: 19px;
+            color: var(--text);
+            border-bottom: 1px solid var(--border);
+            padding-bottom: 10px;
+        }
+        h3 {
+            margin: 20px 0 8px;
+            font-size: 16px;
+            color: var(--text);
+        }
+        ul, ol {
+            margin: 8px 0 12px;
+            padding-left: 20px;
+        }
+        li { margin-bottom: 6px; }
+        code {
+            background: #f1f5f9;
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            font-size: 0.9em;
+        }
+        .verdict-card {
+            border-top: 4px solid var(--accent-verdict);
+        }
+        .callout-rec {
+            background: var(--bg-verdict);
+            border: 1px solid #bfdbfe;
+            border-radius: 8px;
+            padding: 14px 18px;
+            margin: 16px 0;
+        }
+        .callout-first {
+            background: var(--bg-first);
+            border: 1px solid #fde68a;
+            border-left: 4px solid var(--accent-first);
+            border-radius: 8px;
+            padding: 14px 18px;
+            margin-top: 16px;
+        }
+        .matrix-wrap {
+            overflow-x: auto;
+        }
+        table.matrix {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 13px;
+        }
+        table.matrix th, table.matrix td {
+            border: 1px solid var(--border);
+            padding: 10px 12px;
+            text-align: left;
+            vertical-align: top;
+        }
+        table.matrix th {
+            background: #f8fafc;
+            font-weight: 700;
+            color: var(--text);
+        }
+        table.matrix td.center, table.matrix th.center {
+            text-align: center;
+        }
+        .pill {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 999px;
+            font-size: 11px;
+            font-weight: 700;
+        }
+        .pill-yes { background: #dcfce7; color: #166534; }
+        .pill-part { background: #fef9c3; color: #854d0e; }
+        .pill-no { background: #f1f5f9; color: #64748b; }
+        .pill-clash { background: #fee2e2; color: #991b1b; }
+        details {
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            margin-bottom: 10px;
+            background: #ffffff;
+        }
+        details summary {
+            cursor: pointer;
+            padding: 12px 16px;
+            font-weight: 600;
+            list-style: none;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            user-select: none;
+        }
+        details summary::-webkit-details-marker { display: none; }
+        details summary::after {
+            content: "+";
+            font-size: 18px;
+            color: var(--subtle);
+            font-weight: 400;
+        }
+        details[open] summary::after { content: "−"; }
+        details .details-body {
+            padding: 0 16px 16px;
+            border-top: 1px solid var(--border);
+            color: var(--muted);
+            font-size: 14px;
+        }
+        .tag {
+            display: inline-block;
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            margin-right: 8px;
+        }
+        .peer-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+            gap: 12px;
+            margin-top: 12px;
+        }
+        .peer-box {
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 12px 14px;
+            background: #f8fafc;
+        }
+        .peer-box strong { color: var(--text); }
+        footer {
+            text-align: center;
+            font-size: 12px;
+            color: var(--subtle);
+            margin-top: 28px;
+        }
+    </style>
+</head>
+<body>
+<div class="container">
+
+    <header>
+        <div class="eyebrow">LLM Council Briefing Report</div>
+        <h1>DrawGuess Laravel 13 — Critical Issues &amp; Pre-Production Audit</h1>
+        <div class="question-box">
+            <strong>Question:</strong> What are the potential errors, bugs, security vulnerabilities, runtime edge cases, or operational issues in this newly converted DrawGuess Laravel 13 application that need to be fixed right now?
+        </div>
+        <div class="meta">
+            Workspace: <code>c:\xampp\htdocs\drawguessphp</code> &middot; Stack: Laravel 13.46.0 / PHP 8.5.5 / MySQL &middot; Timestamp: 2026-12-13 12:55 IST
+        </div>
+    </header>
+
+    <section class="card verdict-card">
+        <h2>Chairman's Verdict</h2>
+
+        <h3>Where the Council Agrees</h3>
+        <ul>
+            <li><strong>Broken Lobby &amp; Invite Flows:</strong> <code>resources/views/game.blade.php:17</code> sets <code>APP_ROOT</code> to a full URL, so <code>copyRoomCode()</code> (<code>public/js/game.js:1315</code>) prepends <code>window.location.origin</code> (producing <code>http://localhosthttp://localhost/...</code>). In <code>public/js/lobby.js:93</code>, <code>showError()</code> overwrites <code>#error-msg.innerText</code>, destroying <code>&lt;span id="error-text"&gt;</code> and causing <code>openCreateModal()</code> (<code>modals/create_room.blade.php:57</code>) to throw a <code>TypeError</code>.</li>
+            <li><strong>Canvas Wipe &amp; Fill/Undo Corruption:</strong> <code>resizeCanvas()</code> (<code>game.js:146-169</code>) clears <code>&lt;canvas&gt;</code> and resets <code>lastStrokeId = 0</code> on resize or mobile tab switch; <code>syncDraw()</code> (<code>game.js:818</code>) then exits early when <code>myTurn &amp;&amp; strokeHistory.length &gt; 0</code>, erasing the drawer's canvas. <code>fillAction()</code> skips pushing to <code>strokeHistory</code>, <code>undoAction()</code>/<code>renderLoop()</code> pass <code>FILL:</code> batches into <code>drawStrokeBatch()</code>, and <code>floodFillCanvas()</code> enqueues 4 neighbors before marking <code>visited</code>.</li>
+            <li><strong>Endgame Trap &amp; State Machine Flaws:</strong> After 15s in <code>GameOver</code>, <code>GameStateService::advanceStateMachine()</code> resets scores and starts Round 1 while <code>game.js</code> never hides <code>#results-screen</code> (<code>z-[110]</code>). <code>selectWord()</code> (<code>GameStateService.php:149-150</code>) allows any DB <code>word_id</code> outside <code>word_options</code>, and <code>startNextTurn()</code> resets turn rotation to player #1 when <code>drawer_id</code> becomes <code>NULL</code> (<code>nullOnDelete</code>) and miscounts <code>globalRound</code> from shrinking <code>$playerCount</code>.</li>
+            <li><strong>Concurrency, Validation &amp; Security Gaps:</strong> <code>ChatService::handleCorrectGuess()</code> lacks <code>lockForUpdate()</code> (allowing double-scoring). <code>DrawController::store()</code> lacks validation on <code>points</code> and <code>color</code> (allowing <code>varchar(20)</code> overflow and <code>CLEAR</code>/<code>UNDO</code>/<code>FILL:</code> spoofing). <code>RoomService::joinRoom()</code> enforces no <code>max_players</code> cap, <code>ScoreController</code> exposes room leaderboards without <code>player.auth</code>, <code>game.js</code> sends session tokens in GET query strings, <code>UpdateMusicRequest</code> only validates <code>extensions:mp3</code>, <code>AdminSeeder</code> uses default <code>admin/admin123</code>, and <code>public/sw.js</code> generates <code>CACHE_VERSION</code> via <code>new Date().getTime()</code> while <code>pwa.js</code> reloads active games on <code>controllerchange</code>.</li>
+        </ul>
+
+        <h3>Where the Council Clashes</h3>
+        <ul>
+            <li><strong>Throughput Architecture vs. Immediate Correctness:</strong> The Expansionist prioritizes replacing <code>250ms</code>/<code>1s</code> HTTP polling against <code>CACHE_STORE=database</code> and wiring disconnected <code>server/index.js</code>. The Contrarian, Executor, and Outsider prioritize fixing single-room code bugs that fail with 2 players. The First Principles Thinker bridges both: lock down state, sequencing, and capability invariants before migrating transports.</li>
+            <li><strong>Game Over Behavior:</strong> The Executor treats auto-rematch as intended and advises hiding <code>#results-screen</code> on restart; the Contrarian and First Principles Thinker argue silent auto-restart is broken without explicit host consent.</li>
+            <li><strong>UX Parity vs. Backend Security Focus:</strong> The Outsider emphasized rulebook mismatches (<code>how_to_play.blade.php</code> claiming <code>+300/+200</code> points vs. 5–50 awarded, non-functional mobile Focus tab), which peer reviewers flagged as missing severe backend security and concurrency bugs.</li>
+        </ul>
+
+        <h3>Blind Spots Caught in Peer Review</h3>
+        <ul>
+            <li><strong>PHP 8 <code>ValueError</code> 500 in <code>ChatService.php:42</code>:</strong> <code>levenshtein()</code> executes on raw guesses before <code>mb_substr(..., 0, 255)</code>, throwing an uncaught <code>ValueError</code> on inputs &gt; 255 bytes.</li>
+            <li><strong>Round 1 Canvas Reset Skipped (<code>game.js:465-477</code>):</strong> Lobby returns <code>round: []</code>, setting <code>gameState.roundId = undefined</code>; on Round 1, <code>1 &gt; undefined</code> evaluates <code>false</code>, skipping canvas/history reset, and line 477 renders lines 606–611 dead code.</li>
+            <li><strong><code>Ended</code> Phase 400 Storm (<code>game.js:820</code> vs. <code>DrawService.php:123</code>):</strong> Guessers poll <code>/api/draw/strokes</code> every 250ms during <code>ended</code> while <code>DrawService</code> throws HTTP 400 unless status is <code>drawing</code>.</li>
+            <li><strong>Broken Self-Chat, Exit &amp; Room Switch (<code>RoomService.php</code>, <code>game.js:24,877</code>, <code>game.blade.php:270</code>):</strong> Room creation/join returns <code>player_id</code> instead of <code>id</code>, so <code>m.player_id == player.id</code> fails; visiting another <code>/room/{code}</code> stays attached to the old room token; "Return to Lobby" skips <code>/api/rooms/leave</code> and keeps stale <code>sessionStorage</code>.</li>
+            <li><strong>Backend Fill-Undo &amp; Array-Input 500s:</strong> <code>DrawService::recordFill()</code> sets <code>is_start =&gt; false</code> (causing <code>UNDO</code> to pop both the fill and the prior stroke), while <code>(string) $request-&gt;input(...)</code> casts in <code>DrawController</code>, <code>ChatController</code>, and <code>AuthenticatePlayer</code> throw 500s on JSON arrays.</li>
+            <li><strong>Timeout, Emoji &amp; Cache Edge Cases:</strong> <code>players.last_active</code> has <code>useCurrentOnUpdate()</code> (score increments reset timeouts); <code>AppServiceProvider</code> keys <code>throttle:api</code> on untrusted <code>token</code> before IP; <code>Admin\AvatarController</code> <code>preg_split('//u')</code> splits composite emojis; <code>canPoll()</code> drops 80% of hidden-tab heartbeats causing 60s eviction; and <code>lastMsgId = 0</code> replays old confetti/reactions on refresh.</li>
+        </ul>
+
+        <div class="callout-rec">
+            <strong>The Recommendation:</strong> Stabilize the existing Laravel HTTP polling engine and frontend state machine <strong>before</strong> introducing WebSockets (<code>server/index.js</code>). Fix the backend invariants (<code>FormRequest</code> validation, <code>lockForUpdate()</code> on guesses, removing <code>useCurrentOnUpdate()</code> on <code>last_active</code>, strict <code>word_options</code> checks, <code>max_players</code> caps, IP-keyed rate limits) and the broken client contract (<code>APP_ROOT</code>, <code>#error-text</code>, <code>resizeCanvas()</code> history redraw, unified <code>FILL:</code> undo, <code>#results-screen</code> teardown, <code>roundId</code> init, stopping <code>syncDraw()</code> in <code>ended</code>, header auth tokens, and static <code>sw.js</code> cache versioning).
+        </div>
+
+        <div class="callout-first">
+            <strong>The One Thing to Do First:</strong> Ship a backend hardening patch adding <code>FormRequest</code> validation and row-level locking across <code>DrawController</code>, <code>ChatController</code>, <code>ChatService</code>, and <code>GameStateService</code>—eliminating the <code>levenshtein()</code> 255-byte <code>ValueError</code>, array-cast 500s, <code>word_options</code> bypass, duplicate guess scoring, and <code>players.last_active</code> auto-refresh before modifying frontend or transport layers.
+        </div>
+    </section>
+
+    <section class="card">
+        <h2>Council Alignment &amp; Divergence Matrix</h2>
+        <div class="matrix-wrap">
+            <table class="matrix">
+                <thead>
+                    <tr>
+                        <th>Issue Cluster</th>
+                        <th class="center">Contrarian (D)</th>
+                        <th class="center">First Principles (E)</th>
+                        <th class="center">Expansionist (C)</th>
+                        <th class="center">Outsider (A)</th>
+                        <th class="center">Executor (B)</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td><strong>Broken Invite URL &amp; Lobby Error Crash</strong></td>
+                        <td class="center"><span class="pill pill-yes">Flagged</span></td>
+                        <td class="center"><span class="pill pill-no">Missed</span></td>
+                        <td class="center"><span class="pill pill-no">Missed</span></td>
+                        <td class="center"><span class="pill pill-yes">Flagged</span></td>
+                        <td class="center"><span class="pill pill-yes">Flagged</span></td>
+                    </tr>
+                    <tr>
+                        <td><strong>Canvas Wipe on Resize &amp; Fill/Undo Bugs</strong></td>
+                        <td class="center"><span class="pill pill-yes">Flagged</span></td>
+                        <td class="center"><span class="pill pill-yes">Flagged</span></td>
+                        <td class="center"><span class="pill pill-no">Missed</span></td>
+                        <td class="center"><span class="pill pill-part">Fill Only</span></td>
+                        <td class="center"><span class="pill pill-yes">Flagged</span></td>
+                    </tr>
+                    <tr>
+                        <td><strong>GameOver Podium Trap &amp; Auto-Restart Clash</strong></td>
+                        <td class="center"><span class="pill pill-clash">Stop Auto-Restart</span></td>
+                        <td class="center"><span class="pill pill-clash">Stop Auto-Restart</span></td>
+                        <td class="center"><span class="pill pill-yes">Flagged</span></td>
+                        <td class="center"><span class="pill pill-yes">Flagged</span></td>
+                        <td class="center"><span class="pill pill-clash">Hide Overlay</span></td>
+                    </tr>
+                    <tr>
+                        <td><strong>State Machine, <code>selectWord</code> &amp; Rotation Flaws</strong></td>
+                        <td class="center"><span class="pill pill-yes">Flagged</span></td>
+                        <td class="center"><span class="pill pill-yes">Flagged</span></td>
+                        <td class="center"><span class="pill pill-part">Min Players</span></td>
+                        <td class="center"><span class="pill pill-part">1-Player</span></td>
+                        <td class="center"><span class="pill pill-yes">Flagged</span></td>
+                    </tr>
+                    <tr>
+                        <td><strong>Guess Race &amp; Validation / Auth Holes</strong></td>
+                        <td class="center"><span class="pill pill-yes">Flagged</span></td>
+                        <td class="center"><span class="pill pill-yes">+Rate Bypass</span></td>
+                        <td class="center"><span class="pill pill-part">Validation</span></td>
+                        <td class="center"><span class="pill pill-no">Missed</span></td>
+                        <td class="center"><span class="pill pill-yes">+last_active</span></td>
+                    </tr>
+                    <tr>
+                        <td><strong>Polling Scale vs. Single-Room Priority</strong></td>
+                        <td class="center"><span class="pill pill-yes">DB Locks</span></td>
+                        <td class="center"><span class="pill pill-part">Clock Invariant</span></td>
+                        <td class="center"><span class="pill pill-clash">Move to WS Now</span></td>
+                        <td class="center"><span class="pill pill-no">Missed</span></td>
+                        <td class="center"><span class="pill pill-no">Focus on Bugs</span></td>
+                    </tr>
+                    <tr>
+                        <td><strong>Rulebook vs. Reality &amp; Mobile HUD Overlap</strong></td>
+                        <td class="center"><span class="pill pill-no">Missed</span></td>
+                        <td class="center"><span class="pill pill-no">Missed</span></td>
+                        <td class="center"><span class="pill pill-part">2x Confetti</span></td>
+                        <td class="center"><span class="pill pill-yes">Deep Dive</span></td>
+                        <td class="center"><span class="pill pill-no">Missed</span></td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <section class="card">
+        <h2>Individual Advisor Analyses</h2>
+
+        <details>
+            <summary><span><span class="tag" style="background:var(--contrarian)"></span>The Contrarian (Anonymized as Response D)</span></summary>
+            <div class="details-body">
+                <p><strong>1. Broken Invite &amp; Lobby Flows:</strong> <code>APP_ROOT</code> is already a full URL (<code>game.blade.php:17</code>), yet <code>copyRoomCode()</code> (<code>public/js/game.js:1315</code>) prepends <code>window.location.origin + APP_ROOT</code>, breaking invite links (<code>http://localhosthttp://localhost/...</code>). In <code>public/js/lobby.js:93</code>, <code>showError()</code> overwrites <code>#error-msg</code>'s <code>innerText</code>, destroying <code>&lt;span id="error-text"&gt;</code> so <code>openCreateModal()</code> (<code>modals/create_room.blade.php:57</code>) crashes with a <code>TypeError</code>.</p>
+                <p><strong>2. Canvas Wipe &amp; Corrupt Undo/Fill:</strong> <code>resizeCanvas()</code> (<code>game.js:148-171</code>) clears the canvas and resets <code>lastStrokeId = 0</code> on resize, tab switch, or mobile keyboard open; <code>syncDraw()</code> (<code>game.js:819</code>) then returns early when <code>myTurn &amp;&amp; strokeHistory.length &gt; 0</code>, permanently erasing the drawer's canvas. <code>floodFillCanvas()</code> (<code>game.js:1153-1198</code>) uses an unguarded 4-way DFS on DPR pixels, while <code>undoAction()</code>/<code>renderLoop()</code> passes <code>FILL:</code> entries into <code>drawStrokeBatch()</code>, breaking undo.</p>
+                <p><strong>3. State Machine &amp; Endgame Traps:</strong> When <code>GameOver</code>'s 15s timer expires, <code>GameStateService::advanceStateMachine()</code> (<code>app/Services/GameStateService.php:274-282</code>) resets scores and starts a new game, while <code>game.js</code> never hides <code>#results-screen</code> (<code>z-[110]</code>), trapping players behind the podium. Drawer deletion sets <code>rounds.drawer_id = NULL</code> (<code>nullOnDelete</code>), causing <code>startNextTurn()</code> (<code>348-370</code>) to reset rotation to player #1 and miscount <code>globalRound</code>. <code>selectWord()</code> (<code>149-150</code>) uses <code>|| Word::whereKey($wordId)-&gt;exists()</code>, letting drawers pick any DB word.</p>
+                <p><strong>4. Concurrency &amp; Polling Bottlenecks:</strong> <code>250ms</code> draw + <code>1s</code> state/chat polling hammers <code>CACHE_STORE=database</code> (<code>throttle:api</code>) and runs an unlocked global <code>Player::delete()</code> on every sync (<code>GameStateService.php:30-33</code>), starving single-process <code>php artisan serve</code> and risking MySQL deadlocks. <code>ChatService::handleCorrectGuess()</code> (<code>ChatService.php:120-162</code>) checks <code>$alreadyGuessed</code> and <code>$rank</code> without <code>lockForUpdate()</code>, allowing duplicate score awards.</p>
+                <p><strong>5. Security &amp; Operational Holes:</strong> <code>game.js:824,908</code> leaks <code>session_token</code> in GET query URLs; <code>ScoreController</code> (<code>routes/api.php:17-18</code>) exposes room players unauthenticated; <code>RoomService::joinRoom</code> enforces no <code>max_players</code> cap; <code>DrawController</code> lacks validation (<code>color</code> &gt;20 chars causes MySQL 500s); <code>UpdateMusicRequest:23</code> checks only <code>extensions:mp3</code>; <code>AdminSeeder</code> seeds <code>admin</code>/<code>admin123</code>; and <code>public/sw.js:6,52</code> mutates <code>CACHE_NAME</code> on every wake-up and caches <code>/admin</code> dashboard fetches.</p>
+            </div>
+        </details>
+
+        <details>
+            <summary><span><span class="tag" style="background:var(--first-principles)"></span>The First Principles Thinker (Anonymized as Response E)</span></summary>
+            <div class="details-body">
+                <p>A real-time multiplayer drawing game requires three invariants: an authoritative state clock, an ordered idempotent canvas event log, and hard capability boundaries. This codebase breaks all three at the architectural root:</p>
+                <p><strong>1. Poll-Driven State Machine Without Cross-Service Locking:</strong> <code>GameStateService::handle()</code> only advances turns during client <code>POST /api/game/sync</code> polls and deletes stale players outside its transaction. <code>ChatService</code> and <code>DrawService</code> never lock <code>Room</code> or <code>Round</code>: <code>ChatService::handleCorrectGuess()</code> races on concurrent guesses (double-awarding scores) and against <code>advanceStateMachine()</code> ending rounds. <code>startNextTurn()</code> computes <code>$globalRound = floor($doneCount / $playerCount) + 1</code> using live <code>$playerCount</code>, corrupting round numbers when players leave. Because <code>rounds.drawer_id</code> uses <code>nullOnDelete()</code>, drawer deletion sets <code>drawer_id = NULL</code>, resetting rotation back to <code>$players-&gt;first()</code>. When <code>GameOver</code> expires (15s), <code>advanceStateMachine()</code> silently wipes rounds and restarts Round 1 while <code>game.js</code> never hides <code>#results-screen</code>. Client timer bars (<code>choosing=7</code>, <code>ended=10</code>) also diverge from server durations (<code>15</code>, <code>8</code>).</p>
+                <p><strong>2. Dual-State Canvas Desynchronization:</strong> <code>game.js</code> splices <code>pointsBuffer</code> before <code>fetch('/api/draw/strokes')</code> resolves and omits <code>seq</code>, silently dropping or reordering strokes. <code>fillAction()</code> skips pushing fills to local <code>strokeHistory</code>, so <code>undoAction()</code> erases the drawer's fills while guessers keep them in <code>renderLoop()</code>. <code>resizeCanvas()</code> wipes <code>&lt;canvas&gt;</code> and resets <code>lastStrokeId = 0</code>, then <code>syncDraw()</code> aborts for the drawer, permanently blanking the drawer's canvas. <code>floodFillCanvas()</code> also pushes 4 neighbors before marking visited.</p>
+                <p><strong>3. Inverted Auth &amp; Validation Boundaries:</strong> <code>AppServiceProvider</code> keys <code>throttle:api</code> (<code>1000/min</code>) on user-supplied <code>token</code> before <code>$request-&gt;ip()</code>, allowing rate-limit bypass on unauthenticated endpoints. <code>DrawController::store()</code> accepts unvalidated <code>points</code> and <code>color</code> (allowing <code>'CLEAR'</code>/<code>'UNDO'</code>/<code>'FILL:'</code> spoofing), <code>selectWord()</code> accepts any <code>Word</code> ID outside <code>word_options</code>, <code>/api/rooms/{roomId}/score</code> lacks <code>player.auth</code>, <code>game.js</code> leaks session tokens in GET query strings, and <code>public/sw.js</code> breaks caching via <code>new Date().getTime()</code>.</p>
+            </div>
+        </details>
+
+        <details>
+            <summary><span><span class="tag" style="background:var(--expansionist)"></span>The Expansionist (Anonymized as Response C)</span></summary>
+            <div class="details-body">
+                <p><strong>1. Polling Bottleneck &amp; Database Lock Contention:</strong> Every guesser generates 6 HTTP requests/second (<code>public/js/game.js</code>: <code>250ms</code> <code>syncDraw</code>, <code>1000ms</code> <code>syncState</code>/<code>syncChat</code>), plus <code>200ms</code> <code>sendStrokes</code> bursts from the drawer. With <code>CACHE_STORE=database</code> and <code>SESSION_DRIVER=database</code>, each poll boots Laravel and hits MySQL for rate limiting and queries. Worse, <code>GameStateService::handle()</code> runs a global delete on unindexed <code>players.last_active</code>, acquires <code>lockForUpdate()</code> on <code>rooms</code> every second per client, and executes <code>Word::inRandomOrder()</code> inside that transaction. Beyond small local tests, row-lock serialization and PHP worker exhaustion will stall gameplay. Meanwhile, <code>server/index.js</code> (Socket.IO) and <code>BROADCAST_CONNECTION=log</code> sit disconnected and drifted (hardcoded <code>+10</code> score, missing <code>round_id</code>, <code>cors: "*"</code>).</p>
+                <p><strong>2. Missing Capacity Caps, Guardrails &amp; Request Validation:</strong> <code>public/js/lobby.js</code> sends <code>max_players</code>, yet the <code>rooms</code> migration, <code>StoreRoomRequest</code>, and <code>RoomService::createRoom()</code> drop it—leaving rooms uncapped against unbounded poll fan-out. <code>GameStateService::startGame()</code> lacks a minimum-player check, and <code>RoundStatus::GameOver</code> auto-restarts a fresh game after 15s while <code>game.js</code>'s <code>results-screen</code> stays permanently visible. <code>DrawController::store()</code> and <code>ChatController::store()</code> lack <code>FormRequest</code> validation, array/size limits on <code>points</code> (<code>mediumText</code>), or action-specific rate limits.</p>
+                <p><strong>3. Asset/SW Fragility, Zero Caching &amp; Blind Observability:</strong> <code>public/sw.js</code> computes <code>CACHE_VERSION</code> via <code>new Date().getTime()</code> and calls <code>skipWaiting()</code>/<code>clients.claim()</code>, causing <code>pwa.js</code>'s <code>controllerchange</code> handler to trigger <code>window.location.reload()</code> mid-game on any SW update. <code>game.blade.php</code> relies on <code>cdn.tailwindcss.com</code> and loads <code>canvas-confetti</code> twice (<code>1.6.0</code> and <code>1.9.2</code>), leaving <code>vite.config.js</code> unused. <code>AvatarController</code> and <code>SettingController</code> hit MySQL uncached. Finally, <code>LOG_STACK=single</code> without log rotation, silent <code>RuntimeException</code> catches, and probabilistic cleanup (<code>random_int(1, 500)</code>) leave production failures unmonitored.</p>
+            </div>
+        </details>
+
+        <details>
+            <summary><span><span class="tag" style="background:var(--outsider)"></span>The Outsider (Anonymized as Response A)</span></summary>
+            <div class="details-body">
+                <p><strong>1. Broken Onboarding, Invite Links &amp; Dead Ends:</strong> Copying a room invite (<code>public/js/game.js:1315</code>) builds <code>window.location.origin + APP_ROOT + '?join=' + code</code>; since <code>APP_ROOT</code> is already a full URL, every copied share link is malformed. In <code>lobby.blade.php:99-101</code>, calling <code>showError()</code> (<code>lobby.js:93</code>) replaces <code>#error-msg.innerText</code>, destroying <code>#error-text</code> and crashing <strong>Create Room</strong> on blank nicknames. <code>/feedback</code> is unreachable from any screen and lacks a back-to-lobby link until after submission.</p>
+                <p><strong>2. Rulebook vs. Code Lies (<code>resources/views/how_to_play.blade.php</code>):</strong> Rules promise <code>+300</code> first-guess, <code>+200</code> subsequent, <code>+50</code> speed, and <code>+50</code> drawer points, while <code>ChatService</code> actually awards 5–50 points and <code>GameStateService</code> awards drawers <code>+15</code> per guesser. Rules promise <code>2–8</code> players and <code>1–10</code> rounds, while Create Room only offers <code>2, 3, 5, 8</code> rounds and no player-limit picker; <code>joinRoom()</code> enforces no cap; and hosts can start a 1-player game.</p>
+                <p><strong>3. Broken Mobile UX &amp; Trapped End-Game State:</strong> Docs mention a bottom pull handle to collapse the leaderboard and ignore the Fill Bucket; no pull handle exists, the <strong>Focus</strong> tab (<code>switchTab('draw')</code>) is a no-op, and <code>#floating-word-hud</code> overlaps <code>#drawing-tools</code> on mobile. Fill Bucket + Undo breaks sync, <code>#results-screen</code> stays visible after 15s Game Over auto-restart, and <code>overlaySubtitle</code> never updates during guesser choosing or round end.</p>
+            </div>
+        </details>
+
+        <details>
+            <summary><span><span class="tag" style="background:var(--executor)"></span>The Executor (Anonymized as Response B)</span></summary>
+            <div class="details-body">
+                <p><strong>1. Game Over Trap (<code>GameStateService.php:274</code>, <code>game.js:620-635</code>):</strong> Backend restarts Round 1 after 15s of <code>game_over</code>, but <code>game.js</code> never hides <code>#results-screen</code>. Fix: hide <code>#results-screen</code> when status becomes <code>choosing</code> or <code>lobby</code>.</p>
+                <p><strong>2. Canvas Wipe &amp; Fill/Undo Bugs (<code>game.js:148-171, 819, 1016, 1153-1223</code>):</strong> <code>resizeCanvas()</code> clears canvas and resets <code>lastStrokeId = 0</code>, while <code>syncDraw()</code> skips when <code>myTurn &amp;&amp; strokeHistory.length &gt; 0</code>. <code>fillAction()</code> omits <code>strokeHistory</code>; <code>floodFillCanvas()</code> enqueues before marking <code>visited</code> and lacks bounds checks. Fix: redraw <code>strokeHistory</code> on resize, push fills locally, mark <code>visited</code> before enqueue, clamp coordinates.</p>
+                <p><strong>3. Broken Invite URL &amp; Lobby Crash (<code>game.js:1315</code>, <code>lobby.js:93</code>, <code>create_room.blade.php:57</code>):</strong> Fix: drop <code>window.location.origin</code> and target <code>#error-text</code>.</p>
+                <p><strong>4. State &amp; Scoring Exploits:</strong> Enforce <code>word_options</code> in <code>selectWord()</code>; persist turn/round on <code>rooms</code> instead of relying on <code>drawer_id</code> and live <code>$playerCount</code>; remove <code>useCurrentOnUpdate()</code> on <code>players.last_active</code> so score increments don't reset timeouts; add <code>lockForUpdate()</code> in <code>handleCorrectGuess()</code>.</p>
+                <p><strong>5. Security &amp; SW:</strong> Validate <code>points</code> size, hex colors (<code>FILL:</code> overflows <code>varchar(20)</code>), and MP3 MIME/size; move auth token from <code>GET ?token=</code> to <code>X-Player-Token</code> header; replace <code>Date.now()</code> <code>CACHE_VERSION</code> in <code>sw.js</code> and exclude <code>/admin</code>.</p>
+            </div>
+        </details>
+    </section>
+
+    <section class="card">
+        <h2>Anonymous Peer Review Highlights</h2>
+        <details>
+            <summary>View Peer Review Consensus &amp; Newly Discovered Blind Spots (Mapping Revealed)</summary>
+            <div class="details-body">
+                <p><strong>Anonymization Mapping:</strong> A = Outsider &middot; B = Executor &middot; C = Expansionist &middot; D = Contrarian &middot; E = First Principles Thinker</p>
+                <div class="peer-grid">
+                    <div class="peer-box">
+                        <strong>Contrarian Reviewer</strong><br>
+                        Strongest: <strong>D</strong> (B/E close). Blindest: <strong>A</strong>.<br>
+                        Caught: <code>RoomService</code> returns <code>player_id</code> instead of <code>id</code> (<code>player.id</code> undefined in self-chat), <code>roundId = undefined</code> skips Round 1 clear, <code>recordFill()</code> sets <code>is_start=false</code>, <code>lastMsgId=0</code> replays confetti, array inputs 500.
+                    </div>
+                    <div class="peer-box">
+                        <strong>First Principles Reviewer</strong><br>
+                        Strongest: <strong>E</strong> (D runner-up). Blindest: <strong>A</strong>.<br>
+                        Caught: <code>syncDraw()</code> 400 storm during <code>ended</code>, <code>canPoll()</code> dropping 80% of hidden-tab heartbeats causing 60s eviction, post-<code>end_time</code> guesses, room-mismatch trap.
+                    </div>
+                    <div class="peer-box">
+                        <strong>Expansionist Reviewer</strong><br>
+                        Strongest: <strong>D</strong>. Blindest: <strong>A</strong>.<br>
+                        Caught: mobile <code>16:9</code> vs desktop <code>4:3</code> aspect mismatch, unscaled brush width, drawer chatting in <code>countdown</code>, 0-guesser turn stall, <code>AuthController</code> missing <code>TrustProxies</code>, <code>max_rooms</code> unenforced, orphan MP3 leaks.
+                    </div>
+                    <div class="peer-box">
+                        <strong>Outsider Reviewer</strong><br>
+                        Strongest: <strong>D</strong> (E close). Blindest: <strong>A</strong>.<br>
+                        Caught: <code>levenshtein()</code> PHP 8 <code>ValueError</code> 500 on &gt;255-byte guesses before truncation, "Return to Lobby" skipping <code>/api/rooms/leave</code>, Round 1 <code>roundId = undefined</code> bug.
+                    </div>
+                    <div class="peer-box">
+                        <strong>Executor Reviewer</strong><br>
+                        Strongest: <strong>D</strong> (E second). Blindest: <strong>A</strong>.<br>
+                        Caught: <code>levenshtein()</code> <code>ValueError</code> 500, <code>ended</code> 400 storm, <code>Admin\AvatarController</code> <code>//u</code> splitting composite emojis, <code>game.js:477</code> making <code>606-611</code> dead code.
+                    </div>
+                </div>
+            </div>
+        </details>
+    </section>
+
+    <footer>
+        Generated by LLM Council (5 Advisors + 5 Anonymous Peer Reviews + Chairman Synthesis) &middot; 2026-12-13 12:55 IST &middot; DrawGuess Laravel 13 Audit
+    </footer>
+
+</div>
+</body>
+</html>
