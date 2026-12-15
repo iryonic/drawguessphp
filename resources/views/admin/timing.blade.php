@@ -50,15 +50,24 @@
 
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <button type="button" onclick="applyTempoPreset('blitz')" class="studio-btn bg-pop-pink/25 hover:bg-pop-pink/45 p-3 text-left">
-                    <div class="text-xs font-bold">⚡ Blitz Speed</div>
+                    <div class="text-xs font-bold flex items-center gap-1.5">
+                        <x-icon name="bolt" class="w-3.5 h-3.5 shrink-0" />
+                        <span>Blitz Speed</span>
+                    </div>
                     <div class="font-mono text-[11px] text-gray-700 mt-1">30s draw &bull; 8s pick &bull; 2s prep</div>
                 </button>
                 <button type="button" onclick="applyTempoPreset('classic')" class="studio-btn bg-pop-yellow/35 hover:bg-pop-yellow/60 p-3 text-left">
-                    <div class="text-xs font-bold">⚖️ Classic Balanced</div>
+                    <div class="text-xs font-bold flex items-center gap-1.5">
+                        <x-icon name="scale" class="w-3.5 h-3.5 shrink-0" />
+                        <span>Classic Balanced</span>
+                    </div>
                     <div class="font-mono text-[11px] text-gray-700 mt-1">60s draw &bull; 15s pick &bull; 3s prep</div>
                 </button>
                 <button type="button" onclick="applyTempoPreset('studio')" class="studio-btn bg-pop-green/35 hover:bg-pop-green/60 p-3 text-left">
-                    <div class="text-xs font-bold">🎨 Art Studio</div>
+                    <div class="text-xs font-bold flex items-center gap-1.5">
+                        <x-icon name="palette" class="w-3.5 h-3.5 shrink-0" />
+                        <span>Art Studio</span>
+                    </div>
                     <div class="font-mono text-[11px] text-gray-700 mt-1">120s draw &bull; 25s pick &bull; 5s prep</div>
                 </button>
             </div>

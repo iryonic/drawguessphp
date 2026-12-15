@@ -2,7 +2,8 @@
     <div class="container mx-auto px-4 flex flex-col sm:flex-row justify-between items-center py-4">
         <div class="flex items-center gap-8 w-full sm:w-auto justify-between sm:justify-start">
             <h1 class="text-xl font-black text-ink tracking-tighter flex items-center gap-2">
-                <span class="bg-pop-yellow px-2 py-0.5 rounded border-2 border-ink">ADMIN</span> ⚡
+                <span class="bg-pop-yellow px-2 py-0.5 rounded border-2 border-ink">ADMIN</span>
+                <x-icon name="bolt" class="w-4 h-4 shrink-0 text-ink" />
             </h1>
             
             <div class="hidden md:flex items-center gap-1">

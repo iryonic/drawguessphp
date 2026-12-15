@@ -20,6 +20,7 @@ class SettingController extends Controller
             $settings['cms_how_to_play_steps'],
             $settings['cms_how_to_play_tips'],
             $settings['cms_how_to_play_faqs'],
+            $settings['voice_ice_servers_json'],
         );
 
         return $this->successResponse([

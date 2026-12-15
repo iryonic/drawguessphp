@@ -91,6 +91,7 @@ Route::prefix('admin')->name('admin.')->group(function (): void {
 
         Route::get('/settings', [AdminSettingController::class, 'index'])->name('settings.index');
         Route::put('/settings', [AdminSettingController::class, 'update'])->name('settings.update');
+        Route::post('/settings/voice-toggle', [AdminSettingController::class, 'toggleVoice'])->name('settings.voice-toggle');
         Route::post('/settings/reset', [AdminSettingController::class, 'reset'])->name('settings.reset');
 
         Route::get('/timing', [AdminTimingController::class, 'index'])->name('timing.index');

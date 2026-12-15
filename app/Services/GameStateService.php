@@ -20,6 +20,7 @@ class GameStateService
 {
     public function __construct(
         private readonly RoomService $roomService,
+        private readonly VoiceService $voiceService,
     ) {}
 
     /**
@@ -60,6 +61,7 @@ class GameStateService
             }
 
             $this->advanceStateMachine($room);
+            $this->voiceService->clearRoomVoiceIfDisallowed($room->fresh() ?? $room);
         });
 
         return $this->buildPayload($roomId, $playerId);
@@ -231,6 +233,8 @@ class GameStateService
         ]);
 
         Round::query()->where('room_id', $room->id)->delete();
+
+        $this->voiceService->clearRoomVoiceIfDisallowed($room->fresh() ?? $room);
 
         $this->startNextTurn($room);
     }
@@ -527,6 +531,8 @@ class GameStateService
                 'end_time' => $now->copy()->addSeconds($resultsDuration),
             ]);
 
+            $this->voiceService->clearRoomVoiceIfDisallowed($room->fresh() ?? $room);
+
             return;
         }
 
@@ -593,6 +599,8 @@ class GameStateService
                 'start_time' => $now,
                 'end_time' => $now->copy()->addSeconds($resultsDuration),
             ]);
+
+            $this->voiceService->clearRoomVoiceIfDisallowed($locked->fresh() ?? $locked);
         });
     }
 
@@ -612,6 +620,8 @@ class GameStateService
                 'used_custom_words' => [],
             ]);
 
+            $this->voiceService->clearRoomVoiceIfDisallowed($locked->fresh() ?? $locked);
+
             Message::query()->create([
                 'room_id' => $locked->id,
                 'message' => 'Room reset to lobby by administrator',
@@ -627,10 +637,21 @@ class GameStateService
     private function buildPayload(int $roomId, int $playerId): array
     {
         $room = Room::query()->findOrFail($roomId);
+        $round = Round::query()
+            ->with('word')
+            ->where('room_id', $roomId)
+            ->latest('id')
+            ->first();
+
+        $muteDrawer = Setting::getBool('voice_mute_drawer', true);
+        $drawerLocked = $muteDrawer
+            && $round
+            && in_array($round->status, [RoundStatus::Countdown, RoundStatus::Drawing], true);
+
         $players = Player::query()
             ->where('room_id', $roomId)
             ->orderByDesc('score')
-            ->get(['id', 'username', 'avatar', 'score', 'is_host'])
+            ->get(['id', 'username', 'avatar', 'score', 'is_host', 'voice_joined', 'voice_muted'])
             ->map(static fn (Player $p): array => [
                 'id' => $p->id,
                 'username' => $p->username,
@@ -638,15 +659,12 @@ class GameStateService
                 'score' => $p->score,
                 'is_host' => $p->is_host,
                 'is_me' => $p->id === $playerId,
+                'voice_joined' => (bool) $p->voice_joined,
+                'voice_muted' => (bool) $p->voice_muted,
+                'voice_effective_muted' => (bool) $p->voice_muted || ($drawerLocked && (int) $round?->drawer_id === $p->id),
             ])
             ->values()
             ->all();
-
-        $round = Round::query()
-            ->with('word')
-            ->where('room_id', $roomId)
-            ->latest('id')
-            ->first();
 
         $currentRound = [];
         if ($round) {
@@ -732,6 +750,7 @@ class GameStateService
                 'word_category' => $room->word_category ?: 'all',
                 'has_custom_words' => ! empty($room->customWordList()),
                 'status' => $room->status->value,
+                'voice_enabled' => $room->voice_enabled !== false,
                 'created_at' => $room->created_at?->toDateTimeString(),
             ],
             'players' => $players,
@@ -745,7 +764,11 @@ class GameStateService
                 'countdown_warning_seconds' => max(0, min(30, Setting::getInt('countdown_warning_seconds', 10))),
                 'results_countdown_seconds' => max(5, min(180, Setting::getInt('results_countdown_seconds', 15))),
             ],
-            'features' => Setting::liveFeatureConfig(),
+            'features' => array_merge(Setting::liveFeatureConfig(), [
+                'voice_chat_enabled' => Setting::isVoiceChatEnabled() && $room->voice_enabled !== false,
+                'voice_chat_scope' => $room->voice_enabled === false ? 'disabled' : Setting::effectiveVoiceChatScope(),
+                'voice_allowed_now' => Setting::isVoiceChatAllowedForRoom($room),
+            ]),
             'gallery' => $isMatchComplete ? $this->buildGalleryPayload($roomId) : [],
         ];
     }

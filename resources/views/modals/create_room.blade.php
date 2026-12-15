@@ -51,11 +51,11 @@
                     <label class="block text-[11px] font-black text-ink/70 uppercase tracking-wider px-0.5">Room Visibility</label>
                     <div class="grid grid-cols-2 gap-2">
                         <button type="button" onclick="setRoomVisibility('0')" class="modal-vis-opt btn-pop py-2 px-3 rounded-xl font-black border-2 text-xs flex items-center justify-center gap-1.5" data-val="0" data-active-bg="bg-pop-yellow">
-                            <span>🔒</span>
+                            <x-icon name="lock" class="w-3.5 h-3.5 shrink-0" />
                             <span>Private (Invite Only)</span>
                         </button>
                         <button type="button" onclick="setRoomVisibility('1')" class="modal-vis-opt btn-pop py-2 px-3 rounded-xl font-black border-2 text-xs flex items-center justify-center gap-1.5" data-val="1" data-active-bg="bg-pop-green">
-                            <span>🌐</span>
+                            <x-icon name="globe" class="w-3.5 h-3.5 shrink-0" />
                             <span>Public (Open Lobby)</span>
                         </button>
                     </div>
@@ -74,20 +74,20 @@
                     <span id="crs-diff-badge" class="font-mono text-[10px] font-bold bg-pop-yellow px-2 py-0.5 rounded border border-ink uppercase">{{ $defDifficulty }}</span>
                 </div>
                 <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    <button type="button" onclick="setDifficulty('mixed')" class="modal-diff-opt btn-pop py-2 px-2 rounded-xl font-black border-2 text-xs flex flex-col items-center gap-0.5" data-val="mixed" data-active-bg="bg-pop-yellow">
-                        <span>🎲</span>
+                    <button type="button" onclick="setDifficulty('mixed')" class="modal-diff-opt btn-pop py-2 px-2 rounded-xl font-black border-2 text-xs flex flex-col items-center gap-1" data-val="mixed" data-active-bg="bg-pop-yellow">
+                        <x-icon name="shuffle" class="w-4 h-4 shrink-0" />
                         <span>Mixed</span>
                     </button>
-                    <button type="button" onclick="setDifficulty('easy')" class="modal-diff-opt btn-pop py-2 px-2 rounded-xl font-black border-2 text-xs flex flex-col items-center gap-0.5" data-val="easy" data-active-bg="bg-pop-green">
-                        <span>🟢</span>
+                    <button type="button" onclick="setDifficulty('easy')" class="modal-diff-opt btn-pop py-2 px-2 rounded-xl font-black border-2 text-xs flex flex-col items-center gap-1" data-val="easy" data-active-bg="bg-pop-green">
+                        <x-icon name="smile" class="w-4 h-4 shrink-0" />
                         <span>Easy</span>
                     </button>
-                    <button type="button" onclick="setDifficulty('medium')" class="modal-diff-opt btn-pop py-2 px-2 rounded-xl font-black border-2 text-xs flex flex-col items-center gap-0.5" data-val="medium" data-active-bg="bg-pop-blue">
-                        <span>🟡</span>
+                    <button type="button" onclick="setDifficulty('medium')" class="modal-diff-opt btn-pop py-2 px-2 rounded-xl font-black border-2 text-xs flex flex-col items-center gap-1" data-val="medium" data-active-bg="bg-pop-blue">
+                        <x-icon name="target" class="w-4 h-4 shrink-0" />
                         <span>Medium</span>
                     </button>
-                    <button type="button" onclick="setDifficulty('hard')" class="modal-diff-opt btn-pop py-2 px-2 rounded-xl font-black border-2 text-xs flex flex-col items-center gap-0.5" data-val="hard" data-active-bg="bg-pop-pink">
-                        <span>🔴</span>
+                    <button type="button" onclick="setDifficulty('hard')" class="modal-diff-opt btn-pop py-2 px-2 rounded-xl font-black border-2 text-xs flex flex-col items-center gap-1" data-val="hard" data-active-bg="bg-pop-pink">
+                        <x-icon name="flame" class="w-4 h-4 shrink-0" />
                         <span>Hard</span>
                     </button>
                 </div>
@@ -162,8 +162,9 @@
 
         <div class="mt-6">
             <button type="button" id="confirm-create-btn" onclick="confirmCreateRoom()"
-                class="w-full btn-pop py-3.5 sm:py-4 rounded-xl sm:rounded-2xl bg-pop-green hover:bg-green-300 text-ink font-black text-base sm:text-lg uppercase tracking-wider shadow-[5px_5px_0px_#1e1e1e]">
-                Create &amp; Enter Room 🚀
+                class="w-full btn-pop py-3.5 sm:py-4 rounded-xl sm:rounded-2xl bg-pop-green hover:bg-green-300 text-ink font-black text-base sm:text-lg uppercase tracking-wider shadow-[5px_5px_0px_#1e1e1e] flex items-center justify-center gap-2">
+                <span>Create &amp; Enter Room</span>
+                <x-icon name="rocket" class="w-5 h-5 shrink-0" />
             </button>
         </div>
     </div>

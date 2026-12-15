@@ -31,7 +31,7 @@
         const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent || '') && !window.MSStream;
         if (isStandaloneApp()) {
             if (typeof dgAlert === 'function') {
-                dgAlert('DrawGuess is already running as an installed app!', { title: 'Already Installed', icon: '✅' });
+                dgAlert('DrawGuess is already running as an installed app!', { title: 'Already Installed', icon: 'success' });
             }
             return;
         }
@@ -40,7 +40,7 @@
             if (typeof dgAlert === 'function') {
                 dgAlert("1. Tap Safari's Share button\n2. Tap 'Add to Home Screen'\n3. Tap 'Add'", {
                     title: 'Install on iPhone / iPad',
-                    icon: '📲',
+                    icon: 'install',
                 });
             }
             return;
@@ -49,7 +49,7 @@
         if (typeof dgAlert === 'function') {
             dgAlert("Click the Install (+) icon in your browser's address bar (or menu -> Install page as app).", {
                 title: 'Install App',
-                icon: '📲',
+                icon: 'install',
             });
         }
     }

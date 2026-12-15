@@ -22,6 +22,9 @@ class Player extends Model
         'score',
         'is_host',
         'turn_order',
+        'voice_joined',
+        'voice_muted',
+        'voice_joined_at',
         'last_active',
         'session_token',
     ];
@@ -40,6 +43,9 @@ class Player extends Model
             'score' => 'integer',
             'is_host' => 'boolean',
             'turn_order' => 'integer',
+            'voice_joined' => 'boolean',
+            'voice_muted' => 'boolean',
+            'voice_joined_at' => 'datetime',
             'last_active' => 'datetime',
         ];
     }

@@ -4,9 +4,13 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\UpdateSettingsRequest;
+use App\Models\Player;
+use App\Models\Room;
 use App\Models\Round;
 use App\Models\Setting;
+use App\Services\VoiceService;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\View\View;
 
@@ -21,6 +25,8 @@ class SettingController extends Controller
         'reactions_enabled',
         'skip_turn_enabled',
         'results_music_enabled',
+        'voice_chat_enabled',
+        'voice_mute_drawer',
         'profanity_filter_enabled',
     ];
 
@@ -59,6 +65,18 @@ class SettingController extends Controller
             Round::syncActiveGameOverDeadlines($countdownSecs);
         }
 
+        if (array_key_exists('voice_chat_scope', $validated) && $validated['voice_chat_scope'] !== null) {
+            $scope = Setting::normalizeVoiceChatScope((string) $validated['voice_chat_scope']);
+            $validated['voice_chat_scope'] = $scope;
+            if ($scope === 'disabled') {
+                Setting::setValue('voice_chat_enabled', '0');
+            }
+        }
+
+        if (array_key_exists('voice_max_participants', $validated) && $validated['voice_max_participants'] !== null) {
+            $validated['voice_max_participants'] = (string) max(2, min(40, (int) $validated['voice_max_participants']));
+        }
+
         foreach ($validated as $key => $value) {
             if ($value === null) {
                 continue;
@@ -68,9 +86,40 @@ class SettingController extends Controller
 
         Cache::forget('api:settings');
 
+        $voiceService = app(VoiceService::class);
+        $this->disconnectDisallowedVoiceSessions($voiceService);
+
         return redirect()
             ->route('admin.settings.index')
             ->with('msg', 'Game configuration saved and applied to live sessions.');
+    }
+
+    public function toggleVoice(Request $request, VoiceService $voiceService): RedirectResponse
+    {
+        $targetEnabled = $request->has('enabled')
+            ? filter_var($request->input('enabled'), FILTER_VALIDATE_BOOLEAN)
+            : ! Setting::isVoiceChatEnabled();
+
+        Setting::setValue('voice_chat_enabled', $targetEnabled ? '1' : '0');
+
+        if ($targetEnabled) {
+            $currentScope = Setting::normalizeVoiceChatScope(Setting::getString('voice_chat_scope', 'always'));
+            if ($currentScope === 'disabled') {
+                Setting::setValue('voice_chat_scope', 'always');
+            }
+        }
+
+        Cache::forget('api:settings');
+
+        if (! $targetEnabled) {
+            $this->disconnectDisallowedVoiceSessions($voiceService);
+        }
+
+        return redirect()
+            ->back()
+            ->with('msg', $targetEnabled
+                ? 'Voice / audio chat enabled for players.'
+                : 'Voice / audio chat disabled across all rooms.');
     }
 
     public function reset(): RedirectResponse
@@ -84,5 +133,13 @@ class SettingController extends Controller
         return redirect()
             ->route('admin.settings.index')
             ->with('msg', 'All game configuration values restored to defaults.');
+    }
+
+    private function disconnectDisallowedVoiceSessions(VoiceService $voiceService): void
+    {
+        $activeRoomIds = Player::query()->where('voice_joined', true)->distinct()->pluck('room_id');
+        if ($activeRoomIds->isNotEmpty()) {
+            Room::query()->whereIn('id', $activeRoomIds)->each(static fn (Room $room) => $voiceService->clearRoomVoiceIfDisallowed($room));
+        }
     }
 }

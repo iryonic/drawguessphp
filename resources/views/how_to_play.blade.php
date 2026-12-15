@@ -80,7 +80,9 @@
 
         <!-- Hero -->
         <div class="text-center space-y-2.5 py-2">
-            <div class="text-5xl sm:text-6xl">🎨</div>
+            <div class="w-14 h-14 sm:w-16 sm:h-16 mx-auto rounded-2xl bg-pop-yellow border-[3px] border-ink shadow-[4px_4px_0_#1e1e1e] flex items-center justify-center text-ink">
+                <x-icon name="palette" class="w-7 h-7 sm:w-8 sm:h-8" />
+            </div>
             <h1 class="text-4xl sm:text-5xl font-black tracking-tight leading-none">
                 <span class="marker-highlight">{{ $settings['cms_how_to_play_title'] ?? 'How to Play' }}</span>
             </h1>
@@ -91,7 +93,10 @@
 
         <!-- Quick Overview -->
         <div class="fun-card p-5 sm:p-6 bg-pop-yellow/25">
-            <h2 class="text-lg sm:text-xl font-black uppercase tracking-tight mb-2 flex items-center gap-2">🎯 Quick Overview</h2>
+            <h2 class="text-lg sm:text-xl font-black uppercase tracking-tight mb-2 flex items-center gap-2">
+                <x-icon name="target" class="w-5 h-5 shrink-0" />
+                <span>Quick Overview</span>
+            </h2>
             <p class="text-gray-800 font-semibold leading-relaxed text-sm sm:text-base">
                 {{ $settings['cms_how_to_play_overview'] ?? '' }}
             </p>
@@ -105,7 +110,10 @@
         <!-- Dynamic CMS Steps -->
         @if(!empty($steps))
             <div>
-                <h2 class="text-xl sm:text-2xl font-black uppercase tracking-tight mb-4 flex items-center gap-2">📋 Step-by-Step Game Flow</h2>
+                <h2 class="text-xl sm:text-2xl font-black uppercase tracking-tight mb-4 flex items-center gap-2">
+                    <x-icon name="clipboard-list" class="w-5 h-5 shrink-0" />
+                    <span>Step-by-Step Game Flow</span>
+                </h2>
                 <div class="space-y-4">
                     @foreach($steps as $idx => $step)
                         @php
@@ -133,11 +141,16 @@
 
         <!-- Live Synced Scoring System -->
         <div class="fun-card p-5 sm:p-6">
-            <h2 class="text-xl sm:text-2xl font-black uppercase tracking-tight mb-3 flex items-center gap-2">⭐ Live Scoring Rules</h2>
+            <h2 class="text-xl sm:text-2xl font-black uppercase tracking-tight mb-3 flex items-center gap-2">
+                <x-icon name="star" class="w-5 h-5 shrink-0" />
+                <span>Live Scoring Rules</span>
+            </h2>
             <div>
                 <div class="score-row">
                     <div class="flex items-center gap-3">
-                        <span class="text-2xl">⚡</span>
+                        <span class="w-9 h-9 rounded-xl bg-pop-blue/25 border-2 border-ink flex items-center justify-center shrink-0">
+                            <x-icon name="bolt" class="w-4 h-4" />
+                        </span>
                         <div>
                             <div class="font-black text-sm sm:text-base">Base Speed Score</div>
                             <div class="text-xs text-gray-500 font-bold">Scales with remaining time (-{{ $hintPen }} pts per revealed hint)</div>
@@ -147,7 +160,9 @@
                 </div>
                 <div class="score-row">
                     <div class="flex items-center gap-3">
-                        <span class="text-2xl">🥇</span>
+                        <span class="w-9 h-9 rounded-xl bg-pop-yellow border-2 border-ink flex items-center justify-center shrink-0">
+                            <x-icon name="trophy" class="w-4 h-4" />
+                        </span>
                         <div>
                             <div class="font-black text-sm sm:text-base">First Correct Guess Bonus</div>
                             <div class="text-xs text-gray-500 font-bold">Extra speed podium bonus for 1st correct player</div>
@@ -157,7 +172,9 @@
                 </div>
                 <div class="score-row">
                     <div class="flex items-center gap-3">
-                        <span class="text-2xl">🥈</span>
+                        <span class="w-9 h-9 rounded-xl bg-gray-100 border-2 border-ink flex items-center justify-center shrink-0">
+                            <x-icon name="award" class="w-4 h-4" />
+                        </span>
                         <div>
                             <div class="font-black text-sm sm:text-base">2nd &amp; 3rd Guess Bonus</div>
                             <div class="text-xs text-gray-500 font-bold">Fast follow-up podium bonuses</div>
@@ -167,7 +184,9 @@
                 </div>
                 <div class="score-row">
                     <div class="flex items-center gap-3">
-                        <span class="text-2xl">🎨</span>
+                        <span class="w-9 h-9 rounded-xl bg-pop-pink/35 border-2 border-ink flex items-center justify-center shrink-0">
+                            <x-icon name="palette" class="w-4 h-4" />
+                        </span>
                         <div>
                             <div class="font-black text-sm sm:text-base">Drawer Bonus</div>
                             <div class="text-xs text-gray-500 font-bold">Awarded per guesser who solves your drawing</div>
@@ -181,7 +200,10 @@
         <!-- Pro Tips -->
         @if(!empty($tips))
             <div class="fun-card p-5 sm:p-6 bg-ink text-white">
-                <h2 class="text-xl sm:text-2xl font-black uppercase tracking-tight mb-4 text-pop-yellow flex items-center gap-2">✨ Pro Tips</h2>
+                <h2 class="text-xl sm:text-2xl font-black uppercase tracking-tight mb-4 text-pop-yellow flex items-center gap-2">
+                    <x-icon name="sparkles" class="w-5 h-5 shrink-0" />
+                    <span>Pro Tips</span>
+                </h2>
                 <ul class="space-y-3 text-sm sm:text-base">
                     @foreach($tips as $tip)
                         <li class="flex items-start gap-3">
@@ -199,7 +221,10 @@
         <!-- Dynamic FAQ -->
         @if(!empty($faqs))
             <div class="fun-card p-5 sm:p-6">
-                <h2 class="text-xl sm:text-2xl font-black uppercase tracking-tight mb-4 flex items-center gap-2">❓ FAQ</h2>
+                <h2 class="text-xl sm:text-2xl font-black uppercase tracking-tight mb-4 flex items-center gap-2">
+                    <x-icon name="help-circle" class="w-5 h-5 shrink-0" />
+                    <span>FAQ</span>
+                </h2>
                 <div class="space-y-3">
                     @foreach($faqs as $faq)
                         <details class="faq-item fun-card-flat p-4">
@@ -214,8 +239,9 @@
         <!-- CTA -->
         <div class="text-center space-y-4 py-3">
             <h2 class="text-2xl sm:text-3xl font-black">{{ $settings['cms_how_to_play_cta_title'] ?? 'Ready to Play?' }}</h2>
-            <a href="{{ route('lobby') }}" class="inline-block px-8 py-3.5 bg-pop-yellow border-[3px] border-ink rounded-2xl font-black text-base sm:text-lg uppercase tracking-wider shadow-[5px_5px_0_#1e1e1e] hover:shadow-[7px_7px_0_#1e1e1e] transition-all">
-                {{ $settings['cms_how_to_play_cta_btn'] ?? "Let's Draw!" }} 🎨
+            <a href="{{ route('lobby') }}" class="inline-flex items-center justify-center gap-2 px-8 py-3.5 bg-pop-yellow border-[3px] border-ink rounded-2xl font-black text-base sm:text-lg uppercase tracking-wider shadow-[5px_5px_0_#1e1e1e] hover:shadow-[7px_7px_0_#1e1e1e] transition-all">
+                <span>{{ $settings['cms_how_to_play_cta_btn'] ?? "Let's Draw!" }}</span>
+                <x-icon name="palette" class="w-5 h-5 shrink-0" />
             </a>
         </div>
 

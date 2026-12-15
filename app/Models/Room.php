@@ -18,6 +18,10 @@ class Room extends Model
 
     public const ?string UPDATED_AT = null;
 
+    protected $attributes = [
+        'voice_enabled' => true,
+    ];
+
     protected $fillable = [
         'room_code',
         'host_id',
@@ -32,6 +36,7 @@ class Room extends Model
         'used_custom_words',
         'status',
         'is_public',
+        'voice_enabled',
         'room_name',
         'created_at',
     ];
@@ -53,6 +58,7 @@ class Room extends Model
             'used_custom_words' => 'array',
             'status' => RoomStatus::class,
             'is_public' => 'boolean',
+            'voice_enabled' => 'boolean',
             'created_at' => 'datetime',
         ];
     }

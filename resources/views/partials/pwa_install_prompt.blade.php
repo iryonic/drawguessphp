@@ -25,8 +25,9 @@
                 </div>
                 <button type="button" id="pwa-close" aria-label="Dismiss install banner" class="w-7 h-7 rounded-lg hover:bg-black/10 text-xl font-black text-ink/60 hover:text-ink flex items-center justify-center shrink-0">&times;</button>
             </div>
-            <button type="button" id="pwa-install-btn" class="w-full btn-pop bg-ink text-white hover:bg-gray-800 font-black py-2.5 rounded-xl text-xs uppercase tracking-widest transition-colors">
-                Install Now 🚀
+            <button type="button" id="pwa-install-btn" class="w-full btn-pop bg-ink text-white hover:bg-gray-800 font-black py-2.5 rounded-xl text-xs uppercase tracking-widest transition-colors flex items-center justify-center gap-2">
+                <span>Install Now</span>
+                <x-icon name="rocket" class="w-4 h-4 shrink-0" />
             </button>
         </div>
     </div>

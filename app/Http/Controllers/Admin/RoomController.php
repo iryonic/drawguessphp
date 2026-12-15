@@ -14,6 +14,7 @@ use App\Models\Setting;
 use App\Models\Stroke;
 use App\Services\GameStateService;
 use App\Services\RoomService;
+use App\Services\VoiceService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -100,14 +101,25 @@ class RoomController extends Controller
             'round_duration' => ['required', 'integer', 'min:'.$minDur, 'max:'.$maxDur],
             'max_players' => ['required', 'integer', 'min:2', 'max:40'],
             'word_difficulty' => ['nullable', 'string', Rule::in(array_column(RoomDifficulty::cases(), 'value'))],
+            'voice_enabled' => ['nullable', 'boolean'],
         ]);
 
-        $room->update([
+        $updatePayload = [
             'max_rounds' => (int) $validated['max_rounds'],
             'round_duration' => (int) $validated['round_duration'],
             'max_players' => (int) $validated['max_players'],
             'word_difficulty' => $validated['word_difficulty'] ?? ($room->word_difficulty?->value ?? 'mixed'),
-        ]);
+        ];
+
+        if ($request->exists('voice_enabled')) {
+            $updatePayload['voice_enabled'] = (bool) $request->boolean('voice_enabled');
+        }
+
+        $room->update($updatePayload);
+
+        if (array_key_exists('voice_enabled', $updatePayload) && ! $updatePayload['voice_enabled']) {
+            app(VoiceService::class)->clearRoomVoiceIfDisallowed($room->fresh() ?? $room);
+        }
 
         return redirect()
             ->route('admin.rooms.show', $room)
@@ -126,6 +138,7 @@ class RoomController extends Controller
                 'reset_lobby' => $gameState->resetRoomToLobby($room),
                 'clear_canvas' => $this->clearRoomCanvas($room),
                 'clear_chat' => $this->clearRoomChat($room),
+                'toggle_voice' => $this->toggleRoomVoice($room),
                 'announce' => $this->sendAnnouncement($room, (string) $request->input('announcement', '')),
                 'add_time_15' => $this->adjustRoundTimer($room, 15),
                 'add_time_30' => $this->adjustRoundTimer($room, 30),
@@ -244,6 +257,25 @@ class RoomController extends Controller
         Message::query()->create([
             'room_id' => $room->id,
             'message' => 'Chat history cleared by administrator',
+            'type' => MessageType::System,
+            'created_at' => now(),
+        ]);
+    }
+
+    private function toggleRoomVoice(Room $room): void
+    {
+        $enable = $room->voice_enabled === false;
+        $room->update(['voice_enabled' => $enable]);
+
+        if (! $enable) {
+            app(VoiceService::class)->clearRoomVoiceIfDisallowed($room->fresh() ?? $room);
+        }
+
+        Message::query()->create([
+            'room_id' => $room->id,
+            'message' => $enable
+                ? '[ADMIN] Audio chat re-enabled for this room'
+                : '[ADMIN] Audio chat disabled for this room',
             'type' => MessageType::System,
             'created_at' => now(),
         ]);

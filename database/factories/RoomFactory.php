@@ -34,6 +34,7 @@ class RoomFactory extends Factory
             'used_custom_words' => [],
             'status' => RoomStatus::Lobby,
             'is_public' => false,
+            'voice_enabled' => true,
             'room_name' => null,
             'created_at' => now(),
         ];

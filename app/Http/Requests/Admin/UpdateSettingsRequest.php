@@ -45,6 +45,41 @@ class UpdateSettingsRequest extends FormRequest
             'skip_turn_enabled' => ['nullable'],
             'chat_sfx_mode' => ['nullable', 'string', Rule::in(['enabled', 'disabled', 'hidden'])],
             'results_music_enabled' => ['nullable'],
+            'voice_chat_enabled' => ['nullable'],
+            'voice_chat_scope' => ['nullable', 'string', Rule::in(['always', 'lobby_only', 'game_only', 'disabled'])],
+            'voice_mute_drawer' => ['nullable'],
+            'voice_max_participants' => ['nullable', 'integer', 'min:2', 'max:40'],
+            'voice_ice_servers_json' => [
+                'nullable',
+                'string',
+                'max:4000',
+                static function (string $attribute, mixed $value, \Closure $fail): void {
+                    if (! is_string($value) || trim($value) === '') {
+                        return;
+                    }
+                    $decoded = json_decode($value, true);
+                    if (! is_array($decoded)) {
+                        $fail('ICE / TURN server configuration must be a valid JSON array.');
+
+                        return;
+                    }
+                    foreach ($decoded as $entry) {
+                        if (! is_array($entry) || empty($entry['urls'])) {
+                            $fail('Each ICE server object must contain a "urls" field.');
+
+                            return;
+                        }
+                        $urls = is_array($entry['urls']) ? $entry['urls'] : [$entry['urls']];
+                        foreach ($urls as $u) {
+                            if (! is_string($u) || ! preg_match('/^(stuns?|turns?):/i', trim($u))) {
+                                $fail('ICE server URLs must begin with stun:, stuns:, turn:, or turns:.');
+
+                                return;
+                            }
+                        }
+                    }
+                },
+            ],
             'profanity_filter_enabled' => ['nullable'],
             'blocked_words' => ['nullable', 'string', 'max:5000'],
 

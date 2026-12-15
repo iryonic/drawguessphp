@@ -6,8 +6,9 @@
 
 @section('header_actions')
     <div class="flex items-center gap-2">
-        <a href="{{ route('lobby') }}" target="_blank" rel="noopener" class="studio-btn bg-white hover:bg-pop-blue px-3 py-1.5 text-xs font-bold">
-            Preview Lobby ↗
+        <a href="{{ route('lobby') }}" target="_blank" rel="noopener" class="studio-btn bg-white hover:bg-pop-blue px-3 py-1.5 text-xs font-bold inline-flex items-center gap-1.5">
+            <span>Preview Lobby</span>
+            <x-icon name="external-link" class="w-3.5 h-3.5 shrink-0" />
         </a>
         <form method="POST" action="{{ route('admin.cms.reset') }}" data-confirm="Restore all CMS copy, steps, tips, and FAQs back to defaults? Custom pages will not be deleted." data-confirm-title="Reset CMS Copy" data-confirm-label="Restore Defaults">
             @csrf
@@ -179,7 +180,7 @@
                         <h2 class="text-base font-bold">How To Play Intro &amp; CTA</h2>
                         <p class="text-xs text-gray-500">Scoring numbers &amp; room capacity limits sync automatically from Game Settings</p>
                     </div>
-                    <a href="{{ route('how-to-play') }}" target="_blank" rel="noopener" class="studio-btn bg-white hover:bg-pop-blue px-3 py-1.5 text-xs font-bold">View Page ↗</a>
+                    <a href="{{ route('how-to-play') }}" target="_blank" rel="noopener" class="studio-btn bg-white hover:bg-pop-blue px-3 py-1.5 text-xs font-bold inline-flex items-center gap-1.5"><span>View Page</span><x-icon name="external-link" class="w-3.5 h-3.5 shrink-0" /></a>
                 </div>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
@@ -276,7 +277,7 @@
                         <h2 class="text-base font-bold">Feedback Page Content</h2>
                         <p class="text-xs text-gray-500">Customize all headings, placeholders, and confirmation messages on /feedback</p>
                     </div>
-                    <a href="{{ route('feedback.create') }}" target="_blank" rel="noopener" class="studio-btn bg-white hover:bg-pop-blue px-3 py-1.5 text-xs font-bold">View Page ↗</a>
+                    <a href="{{ route('feedback.create') }}" target="_blank" rel="noopener" class="studio-btn bg-white hover:bg-pop-blue px-3 py-1.5 text-xs font-bold inline-flex items-center gap-1.5"><span>View Page</span><x-icon name="external-link" class="w-3.5 h-3.5 shrink-0" /></a>
                 </div>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
@@ -400,7 +401,7 @@
                             </div>
                             <div class="flex items-center gap-2 shrink-0">
                                 @if($pg->is_published)
-                                    <a href="{{ route('page.show', $pg->slug) }}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded-lg border-2 border-ink bg-white hover:bg-pop-blue text-xs font-bold">View ↗</a>
+                                    <a href="{{ route('page.show', $pg->slug) }}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded-lg border-2 border-ink bg-white hover:bg-pop-blue text-xs font-bold inline-flex items-center gap-1"><span>View</span><x-icon name="external-link" class="w-3 h-3 shrink-0" /></a>
                                 @endif
                                 <a href="{{ route('admin.cms.index', ['tab' => 'pages', 'edit_page' => $pg->id]) }}" class="px-2.5 py-1 rounded-lg border-2 border-ink bg-white hover:bg-pop-yellow text-xs font-bold">Edit</a>
                                 <form method="POST" action="{{ route('admin.cms.pages.destroy', $pg) }}" data-confirm="Delete custom page &quot;{{ $pg->title }}&quot;?" data-confirm-title="Delete Page" data-confirm-label="Delete">

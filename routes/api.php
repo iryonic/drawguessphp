@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\GameStateController;
 use App\Http\Controllers\Api\RoomController;
 use App\Http\Controllers\Api\ScoreController;
 use App\Http\Controllers\Api\SettingController;
+use App\Http\Controllers\Api\VoiceController;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware('throttle:api')->group(function (): void {
@@ -43,5 +44,8 @@ Route::middleware('throttle:api')->group(function (): void {
         Route::get('/chat/messages', [ChatController::class, 'index']);
         Route::post('/chat/messages', [ChatController::class, 'store']);
         Route::post('/chat/reactions', [ChatController::class, 'reaction']);
+
+        Route::post('/voice/state', [VoiceController::class, 'updateState']);
+        Route::post('/voice/sync', [VoiceController::class, 'sync']);
     });
 });

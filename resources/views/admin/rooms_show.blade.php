@@ -6,8 +6,9 @@
 
 @section('header_actions')
     <div class="flex items-center gap-2">
-        <a href="{{ route('room.show', $room->room_code) }}" target="_blank" rel="noopener" class="studio-btn bg-white hover:bg-pop-blue px-3 py-1.5 text-xs font-bold">
-            Open Room View ↗
+        <a href="{{ route('room.show', $room->room_code) }}" target="_blank" rel="noopener" class="studio-btn bg-white hover:bg-pop-blue px-3 py-1.5 text-xs font-bold inline-flex items-center gap-1.5">
+            <span>Open Room View</span>
+            <x-icon name="external-link" class="w-3.5 h-3.5 shrink-0" />
         </a>
         <a href="{{ route('admin.rooms.index') }}" class="studio-btn bg-paper hover:bg-gray-100 px-3 py-1.5 text-xs font-bold">
             &larr; All Rooms
@@ -271,6 +272,15 @@
                     @endif
                 @endif
 
+                <form method="POST" action="{{ route('admin.rooms.action', $room) }}">
+                    @csrf
+                    <input type="hidden" name="action" value="toggle_voice">
+                    <button type="submit" class="w-full studio-btn {{ $room->voice_enabled === false ? 'bg-pop-green hover:bg-green-300' : 'bg-pop-orange/60 hover:bg-pop-orange' }} py-2.5 px-4 text-xs font-bold flex items-center justify-center gap-1.5">
+                        <x-icon name="mic" class="w-3.5 h-3.5 shrink-0" />
+                        <span>{{ $room->voice_enabled === false ? 'Enable Voice in This Room' : 'Disable Voice in This Room' }}</span>
+                    </button>
+                </form>
+
                 <form method="POST" action="{{ route('admin.rooms.action', $room) }}" data-confirm="Reset room to lobby and zero all player scores?" data-confirm-title="Reset Room" data-confirm-label="Reset">
                     @csrf
                     <input type="hidden" name="action" value="reset_lobby">
@@ -318,6 +328,13 @@
                             <option value="easy" {{ $curDiff === 'easy' ? 'selected' : '' }}>Easy only</option>
                             <option value="medium" {{ $curDiff === 'medium' ? 'selected' : '' }}>Medium only</option>
                             <option value="hard" {{ $curDiff === 'hard' ? 'selected' : '' }}>Hard only</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-gray-600 mb-1">Room Audio / Voice Chat</label>
+                        <select name="voice_enabled" class="studio-input w-full px-3 py-2 text-sm font-bold bg-white">
+                            <option value="1" {{ $room->voice_enabled !== false ? 'selected' : '' }}>Allowed (Follows global admin setting)</option>
+                            <option value="0" {{ $room->voice_enabled === false ? 'selected' : '' }}>Disabled for this room</option>
                         </select>
                     </div>
                     <button type="submit" class="w-full studio-btn bg-ink text-white hover:bg-gray-800 py-2.5 text-xs font-bold">

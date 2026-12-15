@@ -220,8 +220,9 @@
                     <div class="text-xs font-bold truncate">{{ $currentAdmin?->username ?? 'Admin' }}</div>
                     <div class="font-mono text-[10px] text-gray-500">Operator Session</div>
                 </div>
-                <a href="{{ route('lobby') }}" target="_blank" rel="noopener" class="text-xs font-semibold px-2.5 py-1 rounded-lg border border-ink bg-white hover:bg-pop-blue transition-colors" title="Open Game Lobby">
-                    Lobby ↗
+                <a href="{{ route('lobby') }}" target="_blank" rel="noopener" class="text-xs font-semibold px-2.5 py-1 rounded-lg border border-ink bg-white hover:bg-pop-blue transition-colors inline-flex items-center gap-1" title="Open Game Lobby">
+                    <span>Lobby</span>
+                    <x-icon name="external-link" class="w-3 h-3 shrink-0" />
                 </a>
             </div>
             <form method="POST" action="{{ route('admin.logout') }}">

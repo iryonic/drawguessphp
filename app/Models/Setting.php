@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\RoomStatus;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
@@ -240,6 +241,13 @@ class Setting extends Model
             'skip_turn_enabled' => '1',
             'results_countdown_seconds' => '15',
 
+            // Voice / Audio Chat Controls
+            'voice_chat_enabled' => '1',
+            'voice_chat_scope' => 'always',
+            'voice_mute_drawer' => '1',
+            'voice_max_participants' => '12',
+            'voice_ice_servers_json' => '',
+
             // PWA & Cross-OS App Icons
             'pwa_enabled' => '1',
             'pwa_app_name' => 'Draw & Guess Royale',
@@ -442,6 +450,94 @@ class Setting extends Model
         return in_array($clean, ['enabled', 'disabled', 'hidden'], true) ? $clean : 'enabled';
     }
 
+    public static function normalizeVoiceChatScope(string $scope): string
+    {
+        $clean = strtolower(trim($scope));
+
+        return in_array($clean, ['always', 'lobby_only', 'game_only', 'disabled'], true) ? $clean : 'always';
+    }
+
+    public static function isVoiceChatEnabled(): bool
+    {
+        if (! static::getBool('voice_chat_enabled', true)) {
+            return false;
+        }
+
+        return static::normalizeVoiceChatScope(static::getString('voice_chat_scope', 'always')) !== 'disabled';
+    }
+
+    public static function effectiveVoiceChatScope(): string
+    {
+        if (! static::getBool('voice_chat_enabled', true)) {
+            return 'disabled';
+        }
+
+        return static::normalizeVoiceChatScope(static::getString('voice_chat_scope', 'always'));
+    }
+
+    public static function isVoiceChatAllowedForRoom(Room $room): bool
+    {
+        if ($room->voice_enabled === false) {
+            return false;
+        }
+
+        $scope = static::effectiveVoiceChatScope();
+
+        return match ($scope) {
+            'disabled' => false,
+            'lobby_only' => $room->status === RoomStatus::Lobby,
+            'game_only' => $room->status === RoomStatus::Playing,
+            'always' => in_array($room->status, [RoomStatus::Lobby, RoomStatus::Playing, RoomStatus::Finished], true),
+        };
+    }
+
+    /**
+     * Decode validated ICE / STUN / TURN server entries with reliable public STUN fallback.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public static function voiceIceServers(): array
+    {
+        $default = [
+            ['urls' => ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302']],
+        ];
+
+        $raw = trim(static::getString('voice_ice_servers_json', ''));
+        if ($raw === '') {
+            return $default;
+        }
+
+        $decoded = json_decode($raw, true);
+        if (! is_array($decoded)) {
+            return $default;
+        }
+
+        $valid = [];
+        foreach ($decoded as $entry) {
+            if (! is_array($entry) || empty($entry['urls'])) {
+                continue;
+            }
+            $urls = is_array($entry['urls']) ? $entry['urls'] : [$entry['urls']];
+            $safeUrls = array_values(array_filter(
+                array_map(static fn ($u): string => trim((string) $u), $urls),
+                static fn (string $u): bool => (bool) preg_match('/^(stuns?|turns?):/i', $u),
+            ));
+            if (empty($safeUrls)) {
+                continue;
+            }
+            $item = ['urls' => count($safeUrls) === 1 ? $safeUrls[0] : $safeUrls];
+            if (! empty($entry['username']) && is_string($entry['username'])) {
+                $item['username'] = mb_substr($entry['username'], 0, 255);
+            }
+            if (! empty($entry['credential']) && is_string($entry['credential'])) {
+                $item['credential'] = mb_substr($entry['credential'], 0, 255);
+            }
+            $valid[] = $item;
+        }
+
+        return ! empty($valid) ? array_slice($valid, 0, 10) : $default;
+    }
+
     /**
      * Build sanitized live gameplay, audio, and feature settings synchronized with active game rooms.
      *
@@ -469,6 +565,11 @@ class Setting extends Model
             'results_music_volume' => static::getString('results_music_volume', '0.45'),
             'results_music_mode' => static::getString('results_music_mode', 'pause_bgm'),
             'results_countdown_seconds' => max(5, min(180, static::getInt('results_countdown_seconds', 15))),
+            'voice_chat_enabled' => static::isVoiceChatEnabled(),
+            'voice_chat_scope' => static::effectiveVoiceChatScope(),
+            'voice_mute_drawer' => static::getBool('voice_mute_drawer', true),
+            'voice_max_participants' => max(2, min(40, static::getInt('voice_max_participants', 12))),
+            'voice_ice_servers' => static::voiceIceServers(),
         ];
 
         foreach (static::soundCues() as $cueKey => $meta) {

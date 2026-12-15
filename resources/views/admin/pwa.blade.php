@@ -6,8 +6,9 @@
 
 @section('header_actions')
     <div class="flex items-center gap-2 flex-wrap">
-        <a href="{{ route('pwa.manifest') }}" target="_blank" rel="noopener" class="studio-btn bg-white hover:bg-pop-blue text-xs font-bold px-3.5 py-2">
-            View Manifest ↗
+        <a href="{{ route('pwa.manifest') }}" target="_blank" rel="noopener" class="studio-btn bg-white hover:bg-pop-blue text-xs font-bold px-3.5 py-2 inline-flex items-center gap-1.5">
+            <span>View Manifest</span>
+            <x-icon name="external-link" class="w-3.5 h-3.5 shrink-0" />
         </a>
         <form method="POST" action="{{ route('admin.pwa.regenerate') }}">
             @csrf

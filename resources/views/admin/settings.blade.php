@@ -265,6 +265,78 @@
                     </div>
                 </div>
             </div>
+
+            <!-- Live Audio / Voice Chat Controls -->
+            @php
+                $voiceScope = old('voice_chat_scope', $settings['voice_chat_scope'] ?? 'always');
+                $voiceEnabled = session()->hasOldInput()
+                    ? (bool) old('voice_chat_enabled') && $voiceScope !== 'disabled'
+                    : (($settings['voice_chat_enabled'] ?? '1') === '1' && $voiceScope !== 'disabled');
+            @endphp
+            <div id="voice-controls-card" class="studio-card p-6 space-y-4 lg:col-span-2 {{ $voiceEnabled ? 'bg-pop-blue/10' : 'bg-pop-red/10' }}">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-ink/15 pb-3">
+                    <div>
+                        <div class="flex items-center gap-2 flex-wrap">
+                            <span class="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-pop-green border border-ink">WEBRTC AUDIO CHAT</span>
+                            <span id="voice-status-badge" class="font-mono text-[10px] font-bold px-2 py-0.5 rounded border border-ink {{ $voiceEnabled ? 'bg-pop-green text-ink' : 'bg-pop-red text-ink' }}">
+                                {{ $voiceEnabled ? 'ENABLED' : 'DISABLED' }}
+                            </span>
+                            <h2 class="text-base font-bold">Player Voice / Audio Chat Controls</h2>
+                        </div>
+                        <p class="text-xs text-gray-600 font-medium mt-0.5">Enable or completely disable audio chat globally, or restrict voice to waiting lobbies or active games.</p>
+                    </div>
+                </div>
+
+                <label class="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-white border-2 border-ink cursor-pointer shadow-[2px_2px_0px_#1e1e1e]">
+                    <div>
+                        <div class="text-sm font-bold flex items-center gap-2">
+                            <x-icon name="mic" class="w-4 h-4 shrink-0" />
+                            <span>Enable Voice / Audio Chat for Players</span>
+                        </div>
+                        <div class="text-[11px] text-gray-600 font-medium mt-0.5">Uncheck to turn off voice chat across every room immediately and hide Voice buttons from all players</div>
+                    </div>
+                    <input type="checkbox" id="voice_chat_enabled" name="voice_chat_enabled" value="1" class="w-5 h-5 accent-ink shrink-0" {{ $voiceEnabled ? 'checked' : '' }}>
+                </label>
+
+                <div id="voice-options-grid" class="grid grid-cols-1 md:grid-cols-3 gap-4 items-start transition-opacity {{ $voiceEnabled ? '' : 'opacity-65' }}">
+                    <div class="md:col-span-2 space-y-3">
+                        <div>
+                            <label for="voice_chat_scope" class="block text-xs font-bold text-ink mb-1">Where Can Players Use Audio Chat?</label>
+                            <select id="voice_chat_scope" name="voice_chat_scope" class="studio-input w-full px-3.5 py-2.5 text-xs sm:text-sm font-bold bg-white">
+                                <option value="always" {{ $voiceScope === 'always' ? 'selected' : '' }}>Main Game &amp; Waiting Lobby (Enabled Everywhere)</option>
+                                <option value="lobby_only" {{ $voiceScope === 'lobby_only' ? 'selected' : '' }}>Waiting Lobby Only (Auto-disconnects when match starts)</option>
+                                <option value="game_only" {{ $voiceScope === 'game_only' ? 'selected' : '' }}>Main Game Only (Locked in waiting lobby, unlocks on Start Game)</option>
+                                <option value="disabled" {{ $voiceScope === 'disabled' ? 'selected' : '' }}>Disabled Everywhere (Blocked &amp; hidden for all players)</option>
+                            </select>
+                        </div>
+
+                        <label class="flex items-center justify-between gap-3 p-3 rounded-xl bg-white border-2 border-ink cursor-pointer">
+                            <div>
+                                <div class="text-sm font-bold">Auto-Mute Active Drawer During Turns</div>
+                                <div class="text-[11px] text-gray-600 font-medium">Prevents the drawer from speaking secret words over voice during Countdown &amp; Drawing</div>
+                            </div>
+                            <input type="checkbox" name="voice_mute_drawer" value="1" class="w-4 h-4 accent-ink shrink-0" {{ ($settings['voice_mute_drawer'] ?? '1') === '1' ? 'checked' : '' }}>
+                        </label>
+                    </div>
+
+                    <div class="space-y-3">
+                        <div>
+                            <label for="voice_max_participants" class="block text-xs font-bold text-ink mb-1">Max Speakers per Room (2–40)</label>
+                            <input type="number" id="voice_max_participants" name="voice_max_participants" min="2" max="40"
+                                   value="{{ old('voice_max_participants', $settings['voice_max_participants'] ?? '12') }}"
+                                   class="studio-input w-full px-3 py-2 font-mono text-sm font-bold tabular-nums bg-white">
+                        </div>
+
+                        <div>
+                            <label for="voice_ice_servers_json" class="block text-xs font-bold text-ink mb-1">Custom STUN / TURN ICE Servers JSON (Optional)</label>
+                            <textarea id="voice_ice_servers_json" name="voice_ice_servers_json" rows="3"
+                                      placeholder='[{"urls":"turn:turn.example.com:3478","username":"u","credential":"p"}]'
+                                      class="studio-input w-full p-2.5 font-mono text-[11px] bg-white resize-y">{{ old('voice_ice_servers_json', $settings['voice_ice_servers_json'] ?? '') }}</textarea>
+                            <p class="text-[10px] text-gray-500 font-medium mt-1">Leave blank to use default public Google STUN servers.</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
         </div>
 
         <div class="flex justify-end">
@@ -274,3 +346,47 @@
         </div>
     </form>
 @endsection
+
+@push('scripts')
+    <script>
+        (function () {
+            const toggle = document.getElementById('voice_chat_enabled');
+            const scope = document.getElementById('voice_chat_scope');
+            const badge = document.getElementById('voice-status-badge');
+            const card = document.getElementById('voice-controls-card');
+            const grid = document.getElementById('voice-options-grid');
+            if (!toggle || !scope) return;
+
+            function syncVoiceUi(enabled) {
+                if (badge) {
+                    badge.textContent = enabled ? 'ENABLED' : 'DISABLED';
+                    badge.classList.toggle('bg-pop-green', enabled);
+                    badge.classList.toggle('bg-pop-red', !enabled);
+                }
+                if (card) {
+                    card.classList.toggle('bg-pop-blue/10', enabled);
+                    card.classList.toggle('bg-pop-red/10', !enabled);
+                }
+                if (grid) {
+                    grid.classList.toggle('opacity-65', !enabled);
+                }
+            }
+
+            toggle.addEventListener('change', () => {
+                if (toggle.checked && scope.value === 'disabled') {
+                    scope.value = 'always';
+                }
+                syncVoiceUi(toggle.checked && scope.value !== 'disabled');
+            });
+
+            scope.addEventListener('change', () => {
+                if (scope.value === 'disabled') {
+                    toggle.checked = false;
+                } else if (!toggle.checked) {
+                    toggle.checked = true;
+                }
+                syncVoiceUi(toggle.checked && scope.value !== 'disabled');
+            });
+        })();
+    </script>
+@endpush

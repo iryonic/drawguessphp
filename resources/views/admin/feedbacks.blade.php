@@ -7,7 +7,11 @@
 @section('header_actions')
     <div class="flex items-center gap-2">
         <span class="font-mono text-xs font-bold bg-pop-blue/40 border-2 border-ink px-3 py-1 rounded-lg tabular-nums">Total: {{ $total }}</span>
-        <span class="font-mono text-xs font-bold bg-pop-yellow border-2 border-ink px-3 py-1 rounded-lg tabular-nums">{{ number_format($avg_rating, 1) }} ★ avg</span>
+        <span class="font-mono text-xs font-bold bg-pop-yellow border-2 border-ink px-3 py-1 rounded-lg tabular-nums inline-flex items-center gap-1">
+            <span>{{ number_format($avg_rating, 1) }}</span>
+            <x-icon name="star-solid" class="w-3.5 h-3.5 shrink-0" />
+            <span>avg</span>
+        </span>
     </div>
 @endsection
 
@@ -52,8 +56,9 @@
                                 <p class="font-mono text-[11px] text-gray-500">{{ $f->created_at?->format('M j, Y H:i') ?? '—' }}</p>
                             </div>
                         </div>
-                        <span class="{{ $ratingColor }} border-2 border-ink px-2 py-0.5 rounded font-mono text-xs font-bold shrink-0 tabular-nums">
-                            {{ $f->rating }} ★
+                        <span class="{{ $ratingColor }} border-2 border-ink px-2 py-0.5 rounded font-mono text-xs font-bold shrink-0 tabular-nums inline-flex items-center gap-1">
+                            <span>{{ $f->rating }}</span>
+                            <x-icon name="star-solid" class="w-3 h-3 shrink-0" />
                         </span>
                     </div>
 

@@ -1023,7 +1023,7 @@ async function syncState() {
         }
 
         const musicIcon = getEl('music-icon');
-        if (musicIcon) musicIcon.innerText = sfx.getBGMStatus() ? '🔊' : '🔇';
+        if (musicIcon) musicIcon.innerHTML = renderUiIcon(sfx.getBGMStatus() ? 'volume-on' : 'volume-off', 'w-4 h-4 sm:w-5 sm:h-5');
 
         if (data.timings && typeof data.timings === 'object') {
             gameState.timings = data.timings;
@@ -1053,6 +1053,7 @@ async function syncState() {
             : '';
         const amHost = Boolean((meObj && meObj.is_host) || (data.room && String(data.room.host_id) === String(data.me)));
         updatePlayers(data.players, data.round.drawer_id, amHost);
+        if (window.voiceChat) window.voiceChat.syncFromGameState(data);
 
         const hostSkipBtn = getEl('host-skip-btn');
         if (hostSkipBtn) {
@@ -1491,11 +1492,15 @@ function showResults(players, room = null, gallery = []) {
     try { sfx.play('results'); } catch (e) {}
 }
 
+function renderUiIcon(name, className = 'w-4 h-4 shrink-0') {
+    return typeof window.dgIcon === 'function' ? window.dgIcon(name, className) : '';
+}
+
 function toggleMusicUI() {
     const enabled = sfx.toggleBGM();
     const icon = document.getElementById('music-icon');
     if (icon) {
-        icon.innerText = enabled ? '🔊' : '🔇';
+        icon.innerHTML = renderUiIcon(enabled ? 'volume-on' : 'volume-off', 'w-4 h-4 sm:w-5 sm:h-5');
     }
 }
 
@@ -1548,12 +1553,17 @@ function updatePlayers(players, drawerId, amHost = false) {
         players.forEach((p, index) => {
             const isDrawer = p.id == drawerId;
             const div = document.createElement('div');
-            const rankBadge = index === 0 ? '👑' : `#${index + 1}`;
+            const rankBadge = index === 0
+                ? `<span class="inline-flex items-center justify-center text-amber-600" title="1st Place">${renderUiIcon('crown', 'w-4 h-4 shrink-0')}</span>`
+                : `#${index + 1}`;
             const isMe = p.is_me;
             const isHost = p.is_host;
             const barPct = Math.min(100, Math.round((Math.max(0, Number(p.score) || 0) / maxScore) * 100));
             const kickBtn = (amHost && !isMe)
                 ? `<button type="button" onclick="kickPlayerAction(${Number(p.id)}, ${JSON.stringify(String(p.username || 'Player'))})" title="Kick player" aria-label="Kick ${escapeHTML(p.username)}" class="shrink-0 w-6 h-6 rounded-md border border-ink/40 bg-red-50 hover:bg-pop-red text-ink font-black text-xs flex items-center justify-center">&times;</button>`
+                : '';
+            const voiceBadge = (window.voiceChat && typeof window.voiceChat.renderPlayerBadge === 'function')
+                ? window.voiceChat.renderPlayerBadge(p)
                 : '';
 
             div.className = `relative px-3 py-2.5 rounded-xl flex items-center gap-3 transition-colors border-2 shadow-[2px_2px_0px_#1e1e1e]
@@ -1576,6 +1586,7 @@ function updatePlayers(players, drawerId, amHost = false) {
                         <span class="text-xs font-black font-mono text-ink shrink-0 tabular-nums">${p.score} <span class="text-[10px] font-bold text-gray-500">pts</span></span>
                     </div>
                 </div>
+                ${voiceBadge}
                 ${kickBtn}
             `;
             list.appendChild(div);
@@ -1757,8 +1768,9 @@ function handleIncomingMessage(m, playEffects = true, allowChatPing = true) {
                 }
                 div.className = "flex justify-center my-2 px-1 w-full";
                 div.innerHTML = `
-                    <div class="bg-pop-green border-2 border-ink px-3.5 py-1.5 rounded-xl shadow-[2px_2px_0px_#1e1e1e] text-xs font-black text-center">
-                        🎉 ${escapeHTML(username)} guessed the word!
+                    <div class="bg-pop-green border-2 border-ink px-3.5 py-1.5 rounded-xl shadow-[2px_2px_0px_#1e1e1e] text-xs font-black text-center inline-flex items-center justify-center gap-1.5">
+                        ${renderUiIcon('sparkles', 'w-3.5 h-3.5 shrink-0')}
+                        <span>${escapeHTML(username)} guessed the word!</span>
                     </div>
                 `;
             } else {
@@ -1849,18 +1861,16 @@ function syncChatSfxButtonsUI() {
         }
 
         btn.classList.remove('hidden');
-        if (btn.id === 'chat-sfx-btn-mobile') {
-            btn.classList.add('inline-flex');
-        }
+        btn.classList.add('inline-flex');
 
         if (mode === 'disabled') {
             btn.disabled = true;
-            btn.textContent = '🔕';
+            btn.innerHTML = renderUiIcon('bell-off', btn.id === 'chat-sfx-btn-desktop' ? 'w-3.5 h-3.5 shrink-0' : 'w-4 h-4 shrink-0');
             btn.title = 'Chat sounds disabled by admin';
             btn.classList.add('opacity-50', 'cursor-not-allowed');
         } else {
             btn.disabled = false;
-            btn.textContent = active ? '🔔' : '🔕';
+            btn.innerHTML = renderUiIcon(active ? 'bell' : 'bell-off', btn.id === 'chat-sfx-btn-desktop' ? 'w-3.5 h-3.5 shrink-0' : 'w-4 h-4 shrink-0');
             btn.title = active ? 'Mute chat message sound' : 'Unmute chat message sound';
             btn.classList.remove('opacity-50', 'cursor-not-allowed');
         }
@@ -1890,8 +1900,8 @@ function showToast(m) {
     if (m.type === 'guess' || m.type === 'system') {
         toast.className = "backdrop-blur border-2 border-ink px-4 py-2 rounded-xl shadow-[4px_4px_0px_rgba(0,0,0,1)] text-xs font-black transition-all transform translate-y-2 opacity-0";
         if (m.type === 'guess') {
-            toast.classList.add('bg-pop-green', 'text-black');
-            toast.innerHTML = `🎉 ${escapeHTML(username)} guessed correctly!`;
+            toast.classList.add('bg-pop-green', 'text-black', 'inline-flex', 'items-center', 'gap-1.5');
+            toast.innerHTML = `${renderUiIcon('sparkles', 'w-3.5 h-3.5 shrink-0')}<span>${escapeHTML(username)} guessed correctly!</span>`;
         } else {
             toast.classList.add('bg-pop-yellow', 'text-black');
             toast.innerHTML = `${escapeHTML(username)} ${escapeHTML(m.message)}`;
@@ -2311,7 +2321,7 @@ async function leaveRoom() {
         confirmText: 'Leave Room',
         cancelText: 'Stay',
         tone: 'danger',
-        icon: '🚪',
+        icon: 'logout',
     });
     if (!confirmed) return;
 
@@ -2324,6 +2334,9 @@ async function returnToLobby() {
 
     clearResultsEffects();
     try {
+        if (window.voiceChat && typeof window.voiceChat.leaveVoice === 'function') {
+            window.voiceChat.leaveVoice(true, null, true);
+        }
         sfx.stopCue('results');
         if (typeof sfx.stopResultsMusic === 'function') sfx.stopResultsMusic();
         sfx.stopBGM();
@@ -2485,7 +2498,7 @@ async function skipTurnAction() {
         title: 'Skip Turn (Host)',
         confirmText: 'Skip Turn',
         tone: 'warn',
-        icon: '⏭️',
+        icon: 'skip',
     });
     if (!ok) return;
 
@@ -2509,7 +2522,7 @@ async function kickPlayerAction(targetId, username) {
         title: 'Kick Player (Host)',
         confirmText: 'Kick Player',
         tone: 'danger',
-        icon: '🚫',
+        icon: 'ban',
     });
     if (!ok) return;
 
@@ -2600,6 +2613,9 @@ window.dismissMobileKeyboard = dismissMobileKeyboard;
 
 const stopAllGameAudio = () => {
     try {
+        if (window.voiceChat && typeof window.voiceChat.leaveVoice === 'function') {
+            window.voiceChat.leaveVoice(true, null, true);
+        }
         if (typeof sfx.stopResultsMusic === 'function') sfx.stopResultsMusic();
         sfx.stopBGM();
     } catch (e) { }

@@ -228,7 +228,7 @@
                         <div class="text-center text-xs font-black mb-2">Final Standings</div>
                         <div class="grid grid-cols-3 gap-2 items-end text-center text-[10px] font-bold">
                             <div id="preview-pod-2" class="p-2 rounded-t-lg border-2">2nd<br><span class="font-mono">210</span></div>
-                            <div id="preview-pod-1" class="p-3 rounded-t-lg border-2">👑 1st<br><span class="font-mono">340</span></div>
+                            <div id="preview-pod-1" class="p-3 rounded-t-lg border-2"><span class="inline-flex items-center justify-center gap-1"><x-icon name="crown" class="w-3.5 h-3.5 shrink-0" /><span>1st</span></span><br><span class="font-mono">340</span></div>
                             <div id="preview-pod-3" class="p-1.5 rounded-t-lg border-2">3rd<br><span class="font-mono">120</span></div>
                         </div>
                     </div>
@@ -1243,7 +1243,7 @@ function importThemeJson(fileInput) {
             updateCssCounter();
             updateThemePreview();
         } catch (e) {
-            if (typeof dgAlert === 'function') dgAlert('Invalid theme JSON file.', { title: 'Import Error', icon: '⚠️' });
+            if (typeof dgAlert === 'function') dgAlert('Invalid theme JSON file.', { title: 'Import Error', icon: 'warn' });
         } finally {
             fileInput.value = '';
         }

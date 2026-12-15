@@ -29,6 +29,12 @@
                 'resultsMusicUrl' => (string) ($settings['results_music_url'] ?? 'assets/music/results_celebration.wav'),
                 'resultsMusicVolume' => (float) ($settings['results_music_volume'] ?? 0.45),
                 'resultsCountdownSeconds' => max(5, min(180, (int) ($settings['results_countdown_seconds'] ?? 15))),
+                'voiceEnabled' => \App\Models\Setting::isVoiceChatEnabled() && (! isset($room) || $room === null || $room->voice_enabled !== false),
+                'voiceScope' => (isset($room) && $room !== null && $room->voice_enabled === false)
+                    ? 'disabled'
+                    : \App\Models\Setting::effectiveVoiceChatScope(),
+                'voiceMuteDrawer' => ($settings['voice_mute_drawer'] ?? '1') === '1',
+                'voiceMaxParticipants' => max(2, min(40, (int) ($settings['voice_max_participants'] ?? 12))),
             ];
         @endphp
         const APP_ROOT = @json(rtrim(url('/'), '/') . '/');
@@ -311,7 +317,7 @@
 <body class="fixed inset-0 w-full h-[100dvh] flex flex-col">
     <!-- Connection Lost Banner -->
     <div id="conn-lost-banner" class="fixed top-0 left-0 right-0 z-[200] bg-red-600 text-white py-2 px-4 flex items-center justify-center gap-2 transform -translate-y-full transition-transform duration-300 font-bold text-xs sm:text-sm">
-        <span class="animate-pulse">⚠️</span> Connection Lost. Reconnecting...
+        <x-icon name="alert-triangle" class="w-4 h-4 animate-pulse shrink-0" /> Connection Lost. Reconnecting...
     </div>
 
     <!-- Header / Top Bar -->
@@ -369,14 +375,24 @@
 
                 <!-- Header Actions -->
                 <div class="flex gap-1.5 sm:gap-2">
+                    <button type="button" id="voice-join-btn" onclick="window.voiceChat?.toggleJoin()" title="Join audio chat" aria-label="Join or leave audio chat"
+                        class="{{ $gameConfigPayload['voiceScope'] === 'disabled' ? 'hidden ' : '' }}neo-btn px-2 sm:px-2.5 h-9 sm:h-11 rounded-xl bg-white hover:bg-pop-green flex items-center justify-center gap-1 text-xs font-black text-ink">
+                        <span id="voice-join-icon" class="inline-flex items-center justify-center"><x-icon name="mic" class="w-4 h-4 shrink-0" /></span>
+                        <span id="voice-join-label" class="hidden xl:inline">Voice</span>
+                        <span id="voice-peer-count" class="hidden font-mono text-[10px] px-1 rounded bg-paper border border-ink tabular-nums">0</span>
+                    </button>
+                    <button type="button" id="voice-mute-btn" onclick="window.voiceChat?.toggleMute()" title="Mute or unmute microphone" aria-label="Mute or unmute microphone"
+                        class="hidden neo-btn w-9 h-9 sm:w-11 sm:h-11 rounded-xl bg-pop-green hover:bg-green-300 flex items-center justify-center text-ink">
+                        <span id="voice-mute-icon" class="inline-flex items-center justify-center"><x-icon name="mic" class="w-4 h-4 shrink-0" /></span>
+                    </button>
                     <button type="button" id="host-skip-btn" onclick="skipTurnAction()" title="Host: Skip Current Turn" aria-label="Skip current turn"
                         class="hidden neo-btn px-2.5 h-9 sm:h-11 rounded-xl bg-pop-orange hover:bg-orange-300 flex items-center justify-center gap-1 text-xs font-black text-ink">
                         <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg>
                         <span class="hidden xl:inline">Skip</span>
                     </button>
                     <button type="button" onclick="toggleMusicUI()" title="Toggle sound & music" aria-label="Toggle sound and music"
-                        class="neo-btn w-9 h-9 sm:w-11 sm:h-11 rounded-xl bg-white hover:bg-pop-yellow flex items-center justify-center text-base sm:text-lg">
-                        <span id="music-icon">🔊</span>
+                        class="neo-btn w-9 h-9 sm:w-11 sm:h-11 rounded-xl bg-white hover:bg-pop-yellow flex items-center justify-center text-ink">
+                        <span id="music-icon" class="inline-flex items-center justify-center"><x-icon name="volume-on" class="w-4 h-4 sm:w-5 sm:h-5 shrink-0" /></span>
                     </button>
                     <button type="button" onclick="leaveRoom()" title="Leave room" aria-label="Leave room"
                         class="neo-btn w-9 h-9 sm:w-11 sm:h-11 rounded-xl bg-red-50 hover:bg-pop-red flex items-center justify-center text-ink">
@@ -535,6 +551,15 @@
                     <button type="button" id="start-btn" onclick="startGame()" class="hidden neo-btn w-full py-3 sm:py-4 rounded-xl sm:rounded-2xl bg-pop-green hover:bg-green-300 text-sm sm:text-lg font-black uppercase tracking-wider">
                         Start Game
                     </button>
+                    <div id="voice-lobby-hint" class="hidden mt-3 px-3 py-2 rounded-xl border-2 border-ink/25 bg-paper flex items-center justify-between gap-2 text-left text-xs font-bold text-ink/80">
+                        <span class="flex items-center gap-1.5 min-w-0 truncate">
+                            <x-icon name="mic" class="w-4 h-4 shrink-0" />
+                            <span id="voice-lobby-hint-text" class="truncate">Room audio chat ready</span>
+                        </span>
+                        <button type="button" id="voice-lobby-hint-btn" onclick="window.voiceChat?.toggleJoin()" class="shrink-0 px-2.5 py-1 rounded-lg border-2 border-ink bg-white hover:bg-pop-green text-[11px] font-black uppercase">
+                            Join Voice
+                        </button>
+                    </div>
                 </div>
             </div>
         </main>
@@ -547,8 +572,8 @@
                     @php $initChatSfxMode = $gameConfigPayload['chatSfxMode']; @endphp
                     <button type="button" id="chat-sfx-btn-desktop" onclick="toggleChatSfxUI()"
                         title="Toggle chat message sound" aria-label="Toggle chat message sound"
-                        class="{{ $initChatSfxMode === 'hidden' ? 'hidden' : '' }} font-mono text-[11px] bg-white hover:bg-pop-yellow px-1.5 py-0.5 rounded border border-ink leading-none transition-colors">
-                        {{ $initChatSfxMode === 'disabled' ? '🔕' : '🔔' }}
+                        class="{{ $initChatSfxMode === 'hidden' ? 'hidden' : 'inline-flex' }} items-center justify-center bg-white hover:bg-pop-yellow w-6 h-6 rounded border border-ink leading-none transition-colors">
+                        <x-icon :name="$initChatSfxMode === 'disabled' ? 'bell-off' : 'bell'" class="w-3.5 h-3.5 shrink-0" />
                     </button>
                     <span class="font-mono text-[10px] bg-white px-2 py-0.5 rounded border border-ink">Live</span>
                 </div>
@@ -577,7 +602,7 @@
                     <form onsubmit="sendChatMobile(event)" class="flex items-center gap-1.5 sm:gap-2">
                         <input type="text" id="chat-input-mobile" enterkeyhint="send" class="flex-1 min-w-0 border-[2.5px] border-ink rounded-xl px-3 py-2 font-bold outline-none text-base leading-tight" placeholder="Type guess or chat..." autocomplete="off">
                         <button type="submit" id="chat-send-btn-mobile" onmousedown="event.preventDefault()" class="neo-btn bg-pop-pink px-3.5 py-2 rounded-xl font-black text-xs shrink-0">Send</button>
-                        <button type="button" id="chat-sfx-btn-mobile" onclick="toggleChatSfxUI()" onmousedown="event.preventDefault()" title="Toggle chat message sound" aria-label="Toggle chat message sound" class="{{ $initChatSfxMode === 'hidden' ? 'hidden' : 'inline-flex' }} neo-btn bg-white hover:bg-pop-yellow w-9 h-9 rounded-xl font-black text-sm items-center justify-center shrink-0">{{ $initChatSfxMode === 'disabled' ? '🔕' : '🔔' }}</button>
+                        <button type="button" id="chat-sfx-btn-mobile" onclick="toggleChatSfxUI()" onmousedown="event.preventDefault()" title="Toggle chat message sound" aria-label="Toggle chat message sound" class="{{ $initChatSfxMode === 'hidden' ? 'hidden' : 'inline-flex' }} neo-btn bg-white hover:bg-pop-yellow w-9 h-9 rounded-xl font-black items-center justify-center shrink-0"><x-icon :name="$initChatSfxMode === 'disabled' ? 'bell-off' : 'bell'" class="w-4 h-4 shrink-0" /></button>
                         <button type="button" id="kb-dismiss-btn" onclick="dismissMobileKeyboard()" title="Hide keyboard" aria-label="Hide keyboard" class="hidden neo-btn bg-paper hover:bg-pop-yellow w-9 h-9 rounded-xl font-black text-sm items-center justify-center shrink-0">&darr;</button>
                     </form>
                 </div>
@@ -610,7 +635,10 @@
                 <!-- Header -->
                 <div class="text-center mb-4 sm:mb-6">
                     <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full border-[2.5px] border-ink bg-white shadow-[3px_3px_0px_#1e1e1e] text-[11px] font-black uppercase tracking-widest mb-2.5">
-                        <span>🏆 Final Standings</span>
+                        <span class="inline-flex items-center gap-1.5">
+                            <x-icon name="trophy" class="w-3.5 h-3.5 shrink-0 text-amber-600" />
+                            <span>Final Standings</span>
+                        </span>
                         <span class="text-ink/30">&bull;</span>
                         <span id="results-round-meta" class="font-mono text-ink/70">3 Rounds</span>
                     </div>
@@ -631,7 +659,7 @@
                         <!-- 2nd Place -->
                         <div id="winner-2-slot" class="podium-tier-2 flex flex-col items-center min-w-0">
                             <div class="podium-avatar-2 relative mb-2 sm:mb-3">
-                                <div id="winner-2-avatar" class="w-12 h-12 sm:w-16 sm:h-16 md:w-[4.5rem] md:h-[4.5rem] rounded-2xl border-[3px] border-ink bg-slate-50 shadow-[3px_3px_0px_#1e1e1e] flex items-center justify-center text-2xl sm:text-4xl">🥈</div>
+                                <div id="winner-2-avatar" class="w-12 h-12 sm:w-16 sm:h-16 md:w-[4.5rem] md:h-[4.5rem] rounded-2xl border-[3px] border-ink bg-slate-50 shadow-[3px_3px_0px_#1e1e1e] flex items-center justify-center text-2xl sm:text-4xl">—</div>
                                 <span class="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-slate-200 border-2 border-ink font-mono font-black text-[11px] flex items-center justify-center shadow-[1.5px_1.5px_0px_#1e1e1e]">2</span>
                             </div>
                             <div class="flex items-center justify-center gap-1 w-full mb-1.5 px-1">
@@ -650,8 +678,10 @@
                         <!-- 1st Place -->
                         <div id="winner-1-slot" class="podium-tier-1 flex flex-col items-center min-w-0 z-10">
                             <div class="podium-avatar-1 relative mb-2 sm:mb-3">
-                                <span class="crown-drop absolute -top-5 sm:-top-7 left-1/2 -translate-x-1/2 text-2xl sm:text-3xl select-none pointer-events-none">👑</span>
-                                <div id="winner-1-avatar" class="w-14 h-14 sm:w-20 sm:h-20 md:w-22 md:h-22 rounded-2xl border-[3.5px] border-ink bg-pop-yellow/35 shadow-[4px_4px_0px_#1e1e1e] flex items-center justify-center text-3xl sm:text-5xl">🥇</div>
+                                <span class="crown-drop absolute -top-5 sm:-top-7 left-1/2 -translate-x-1/2 select-none pointer-events-none">
+                                    <x-icon name="crown-solid" class="w-7 h-7 sm:w-8 sm:h-8 drop-shadow-[1px_2px_0px_#1e1e1e]" />
+                                </span>
+                                <div id="winner-1-avatar" class="w-14 h-14 sm:w-20 sm:h-20 md:w-22 md:h-22 rounded-2xl border-[3.5px] border-ink bg-pop-yellow/35 shadow-[4px_4px_0px_#1e1e1e] flex items-center justify-center text-3xl sm:text-5xl">—</div>
                                 <span class="absolute -bottom-1.5 -right-2 px-1.5 py-0.5 rounded-full bg-ink text-pop-yellow border-2 border-ink font-mono font-black text-[9px] sm:text-[10px] shadow-[1.5px_1.5px_0px_#ffeb3b]">1ST</span>
                             </div>
                             <div class="flex items-center justify-center gap-1 w-full mb-1.5 px-1">
@@ -670,7 +700,7 @@
                         <!-- 3rd Place -->
                         <div id="winner-3-slot" class="podium-tier-3 flex flex-col items-center min-w-0">
                             <div class="podium-avatar-3 relative mb-2 sm:mb-3">
-                                <div id="winner-3-avatar" class="w-11 h-11 sm:w-14 sm:h-14 md:w-16 md:h-16 rounded-2xl border-[3px] border-ink bg-orange-50 shadow-[3px_3px_0px_#1e1e1e] flex items-center justify-center text-xl sm:text-3xl">🥉</div>
+                                <div id="winner-3-avatar" class="w-11 h-11 sm:w-14 sm:h-14 md:w-16 md:h-16 rounded-2xl border-[3px] border-ink bg-orange-50 shadow-[3px_3px_0px_#1e1e1e] flex items-center justify-center text-xl sm:text-3xl">—</div>
                                 <span class="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-orange-200 border-2 border-ink font-mono font-black text-[11px] flex items-center justify-center shadow-[1.5px_1.5px_0px_#1e1e1e]">3</span>
                             </div>
                             <div class="flex items-center justify-center gap-1 w-full mb-1.5 px-1">
@@ -722,10 +752,14 @@
                     <!-- Actions -->
                     <div class="mt-5 flex flex-col sm:flex-row gap-2.5 sm:gap-3 w-full">
                         <button id="results-play-again-btn" onclick="startGame()" class="hidden neo-btn flex-1 bg-pop-green hover:bg-green-300 px-5 py-3 sm:py-3.5 rounded-xl sm:rounded-2xl font-black uppercase tracking-wider text-sm sm:text-base text-ink">
-                            Play Again 🔄
+                            <span class="inline-flex items-center justify-center gap-2">
+                                <span>Play Again</span>
+                                <x-icon name="refresh" class="w-4 h-4 shrink-0" />
+                            </span>
                         </button>
                         <button id="results-return-btn" onclick="returnToLobby()" class="neo-btn flex-1 bg-white hover:bg-pop-yellow px-5 py-3 sm:py-3.5 rounded-xl sm:rounded-2xl font-black uppercase tracking-wider text-sm sm:text-base text-ink flex items-center justify-center gap-2">
-                            <span id="results-return-label">Return to Lobby 🏠</span>
+                            <x-icon name="home" class="w-4 h-4 shrink-0" />
+                            <span id="results-return-label">Return to Lobby</span>
                             <span id="results-return-countdown" class="font-mono text-xs sm:text-sm font-black px-2 py-0.5 rounded-lg bg-pop-yellow border-2 border-ink tabular-nums">{{ $gameConfigPayload['resultsCountdownSeconds'] }}s</span>
                         </button>
                     </div>
@@ -739,11 +773,13 @@
     </div>
 
     <!-- Scripts -->
+    <div id="voice-audio-container" class="hidden" aria-hidden="true"></div>
     @include('partials.pwa_install_prompt')
 
     <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.2/dist/confetti.browser.min.js"></script>
     <script src="{{ asset('js/dialog.js') }}?v={{ filemtime(public_path('js/dialog.js')) }}"></script>
     <script src="{{ asset('js/sounds.js') }}?v={{ filemtime(public_path('js/sounds.js')) }}"></script>
+    <script src="{{ asset('js/voice.js') }}?v={{ filemtime(public_path('js/voice.js')) }}"></script>
     <script src="{{ asset('js/game.js') }}?v={{ filemtime(public_path('js/game.js')) }}"></script>
 </body>
 </html>

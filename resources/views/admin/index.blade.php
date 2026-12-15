@@ -160,7 +160,7 @@
                                 </div>
                                 <p class="text-xs text-gray-600 mt-1 line-clamp-2">{{ $fb->message }}</p>
                             </div>
-                            <span class="font-mono text-xs font-bold px-2 py-0.5 rounded border border-ink bg-pop-yellow shrink-0 tabular-nums">{{ $fb->rating }} ★</span>
+                            <span class="font-mono text-xs font-bold px-2 py-0.5 rounded border border-ink bg-pop-yellow shrink-0 tabular-nums inline-flex items-center gap-1"><span>{{ $fb->rating }}</span><x-icon name="star-solid" class="w-3 h-3 shrink-0" /></span>
                         </div>
                     @empty
                         <div class="px-5 py-8 text-center text-sm text-gray-500">No player feedback submitted yet.</div>
@@ -221,11 +221,35 @@
                             {{ ($settings['maintenance_mode'] ?? '0') === '1' ? 'Enabled' : 'Off' }}
                         </span>
                     </div>
+                    @php
+                        $dashVoiceEnabled = ($settings['voice_chat_enabled'] ?? '1') === '1' && ($settings['voice_chat_scope'] ?? 'always') !== 'disabled';
+                        $dashVoiceLabel = match ($dashVoiceEnabled ? ($settings['voice_chat_scope'] ?? 'always') : 'disabled') {
+                            'lobby_only' => 'Lobby Only',
+                            'game_only' => 'Game Only',
+                            'disabled' => 'Disabled',
+                            default => 'Enabled',
+                        };
+                    @endphp
+                    <div class="flex justify-between">
+                        <span class="text-gray-600">Voice / Audio chat</span>
+                        <span class="font-bold {{ $dashVoiceEnabled ? 'text-green-700' : 'text-red-700' }}">
+                            {{ $dashVoiceLabel }}
+                        </span>
+                    </div>
                     <div class="flex justify-between">
                         <span class="text-gray-600">Active IP lockouts</span>
                         <span class="font-mono font-bold tabular-nums">{{ $lockout_count }}</span>
                     </div>
                 </div>
+
+                <form method="POST" action="{{ route('admin.settings.voice-toggle') }}">
+                    @csrf
+                    <input type="hidden" name="enabled" value="{{ $dashVoiceEnabled ? '0' : '1' }}">
+                    <button type="submit" class="w-full studio-btn {{ $dashVoiceEnabled ? 'bg-pop-orange hover:bg-orange-300' : 'bg-pop-green hover:bg-green-300' }} text-ink font-bold py-2.5 px-4 text-xs flex items-center justify-center gap-2">
+                        <x-icon name="mic" class="w-3.5 h-3.5 shrink-0" />
+                        <span>{{ $dashVoiceEnabled ? 'Disable Voice Chat Globally' : 'Enable Voice Chat Globally' }}</span>
+                    </button>
+                </form>
 
                 <form method="POST" action="{{ route('admin.cleanup') }}">
                     @csrf

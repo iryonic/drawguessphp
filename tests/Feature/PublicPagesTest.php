@@ -143,6 +143,9 @@ class PublicPagesTest extends TestCase
             ->assertSee('data-brush-preset', false)
             ->assertSee('chat-sfx-btn-desktop', false)
             ->assertSee('chat-sfx-btn-mobile', false)
+            ->assertSee('voice-join-btn', false)
+            ->assertSee('voice-mute-btn', false)
+            ->assertSee('voice-lobby-hint', false)
             ->assertSee('results-return-countdown', false)
             ->assertSee('pwa-install-prompt', false);
 

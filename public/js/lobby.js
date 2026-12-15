@@ -136,7 +136,7 @@ async function confirmCreateRoom() {
     isLobbySubmitting = true;
     if (btn) {
         btn.disabled = true;
-        btn.dataset.originalLabel = btn.textContent;
+        btn.dataset.originalHtml = btn.innerHTML;
         btn.textContent = 'Creating Room...';
     }
 
@@ -161,7 +161,11 @@ async function confirmCreateRoom() {
         isLobbySubmitting = false;
         if (btn) {
             btn.disabled = false;
-            btn.textContent = btn.dataset.originalLabel || 'Create & Enter Room 🚀';
+            if (btn.dataset.originalHtml) {
+                btn.innerHTML = btn.dataset.originalHtml;
+            } else {
+                btn.textContent = 'Create & Enter Room';
+            }
         }
         if (typeof closeCreateModal === 'function') closeCreateModal();
         showError(res.error || 'Failed to create room');

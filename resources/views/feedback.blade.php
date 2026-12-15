@@ -67,7 +67,10 @@
                 &larr; Back to Lobby
             </a>
             <h1 class="text-3xl sm:text-4xl font-black text-ink tracking-tight">{{ $settings['cms_feedback_title'] ?? 'FEEDBACK' }}</h1>
-            <p class="text-ink/60 font-semibold text-sm mt-1">{{ $settings['cms_feedback_subtitle'] ?? 'Help us make DrawGuess even better! 🖊️' }}</p>
+            <p class="text-ink/60 font-semibold text-sm mt-1 inline-flex items-center justify-center gap-1.5">
+                <span>{{ $settings['cms_feedback_subtitle'] ?? 'Help us make DrawGuess even better!' }}</span>
+                <x-icon name="pencil" class="w-3.5 h-3.5 shrink-0 text-ink/70" />
+            </p>
         </div>
 
         <form id="feedback-form" class="space-y-5">
@@ -82,7 +85,9 @@
                 <span class="block text-xs font-black uppercase tracking-wider text-ink/70 mb-2 text-center">Your Rating</span>
                 <div class="flex justify-center gap-2" id="star-container">
                     @for($i = 1; $i <= 5; $i++)
-                        <button type="button" class="rating-star" data-value="{{ $i }}" aria-label="Rate {{ $i }} stars">★</button>
+                        <button type="button" class="rating-star" data-value="{{ $i }}" aria-label="Rate {{ $i }} stars">
+                            <x-icon name="star-solid" class="w-5 h-5" />
+                        </button>
                     @endfor
                 </div>
                 <input type="hidden" id="rating" value="0">
@@ -95,13 +100,16 @@
                     placeholder="{{ $settings['cms_feedback_placeholder'] ?? "What's on your mind? Suggestions, bugs, or love..." }}"></textarea>
             </div>
 
-            <button type="submit" class="w-full neo-btn py-3.5 bg-pop-yellow hover:bg-yellow-300 text-ink font-black text-base uppercase tracking-wider rounded-2xl">
-                {{ $settings['cms_feedback_button'] ?? 'Send Feedback' }} 🚀
+            <button type="submit" class="w-full neo-btn py-3.5 bg-pop-yellow hover:bg-yellow-300 text-ink font-black text-base uppercase tracking-wider rounded-2xl flex items-center justify-center gap-2">
+                <span>{{ $settings['cms_feedback_button'] ?? 'Send Feedback' }}</span>
+                <x-icon name="rocket" class="w-4 h-4 shrink-0" />
             </button>
         </form>
 
         <div id="success-msg" class="hidden text-center py-8">
-            <div class="text-5xl mb-3">🎉</div>
+            <div class="w-16 h-16 mx-auto mb-4 rounded-2xl bg-pop-green border-[3px] border-ink shadow-[4px_4px_0px_#1e1e1e] flex items-center justify-center text-ink">
+                <x-icon name="check-circle" class="w-8 h-8" />
+            </div>
             <h2 class="text-2xl sm:text-3xl font-black text-ink mb-2">{{ $settings['cms_feedback_success_title'] ?? 'THANK YOU!' }}</h2>
             <p class="text-ink/70 font-semibold text-sm mb-6">{{ $settings['cms_feedback_success_message'] ?? 'Your feedback has been beamed to our servers!' }}</p>
             <a href="{{ route('home') }}" class="inline-block neo-btn px-7 py-3 bg-pop-green text-ink font-black rounded-xl text-sm uppercase tracking-wider">Back to Game</a>
@@ -141,14 +149,14 @@
 
             const rating = parseInt(ratingInput.value, 10);
             if (rating === 0) {
-                await dgAlert('Please select a star rating before sending!', { title: 'Rating Required', icon: '★' });
+                await dgAlert('Please select a star rating before sending!', { title: 'Rating Required', icon: 'star' });
                 return;
             }
 
             const btn = form.querySelector('button[type="submit"]');
             btn.disabled = true;
-            const origLabel = btn.innerText;
-            btn.innerText = 'SENDING...';
+            const origLabel = btn.innerHTML;
+            btn.textContent = 'SENDING...';
 
             const data = new URLSearchParams({
                 token: savedPlayer.token || '',
@@ -169,14 +177,14 @@
                     form.classList.add('hidden');
                     successMsg.classList.remove('hidden');
                 } else {
-                    await dgAlert(res.error || 'Something went wrong while sending feedback.', { title: 'Submission Error', icon: '⚠️' });
+                    await dgAlert(res.error || 'Something went wrong while sending feedback.', { title: 'Submission Error', icon: 'warn' });
                     btn.disabled = false;
-                    btn.innerText = origLabel;
+                    btn.innerHTML = origLabel;
                 }
             } catch (err) {
-                await dgAlert('Network error. Please check your connection and try again.', { title: 'Connection Error', icon: '⚠️' });
+                await dgAlert('Network error. Please check your connection and try again.', { title: 'Connection Error', icon: 'warn' });
                 btn.disabled = false;
-                btn.innerText = origLabel;
+                btn.innerHTML = origLabel;
             }
         };
     </script>

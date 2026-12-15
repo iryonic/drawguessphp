@@ -260,7 +260,7 @@
                             <div class="flex items-center gap-2 shrink-0">
                                 <button type="button" onclick="previewCueSound('{{ $cueKey }}')"
                                         class="studio-btn bg-white hover:bg-pop-blue px-2.5 py-1 text-[11px] font-bold flex items-center gap-1">
-                                    <span>&#9654;</span> Test
+                                    <x-icon name="play" class="w-3 h-3 shrink-0" /> Test
                                 </button>
                                 @if($cueKey === 'chat')
                                     @php $chatSfxModeVal = old('chat_sfx_mode', $settings['chat_sfx_mode'] ?? 'enabled'); @endphp

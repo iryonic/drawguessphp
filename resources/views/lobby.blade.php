@@ -129,7 +129,7 @@
 <body class="min-h-[100dvh] flex flex-col justify-between px-3 py-5 sm:px-6 sm:py-8">
     <!-- Connection Lost Banner -->
     <div id="conn-lost-banner" class="fixed top-0 left-0 right-0 z-[200] bg-red-600 text-white py-2 px-4 flex items-center justify-center gap-2 transform -translate-y-full transition-transform duration-300 font-bold text-xs sm:text-sm">
-        <span class="animate-pulse">⚠️</span> Connection Lost. Reconnecting...
+        <x-icon name="alert-triangle" class="w-4 h-4 animate-pulse shrink-0" /> Connection Lost. Reconnecting...
     </div>
 
     <div class="w-full max-w-lg mx-auto my-auto z-10 flex flex-col items-center gap-5 sm:gap-7">
@@ -148,7 +148,7 @@
                 </div>
             @endif
             <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border-2 border-ink bg-pop-orange text-ink text-[11px] sm:text-xs font-black tracking-wide transform -rotate-1 shadow-[3px_3px_0px_#1e1e1e]">
-                <span>🖊️</span>
+                <x-icon name="pencil" class="w-3.5 h-3.5 shrink-0" />
                 <span>{{ $settings['cms_hero_badge'] ?? ($settings['site_name'] ?? 'Draw & Guess') }}</span>
             </div>
             <h1 class="text-4xl sm:text-6xl font-black leading-[1.08] tracking-tight text-ink">
@@ -162,12 +162,14 @@
         <!-- Main Lobby Card -->
         <main class="fun-card w-full p-4 sm:p-7 bg-white">
             @if(($settings['maintenance_mode'] ?? '0') === '1')
-                <div class="bg-pop-red/40 border-2 border-ink text-ink p-3 rounded-xl mb-4 text-xs sm:text-sm text-center font-bold">
-                    🚧 {{ $settings['maintenance_message'] ?? 'Maintenance in progress.' }}
+                <div class="bg-pop-red/40 border-2 border-ink text-ink p-3 rounded-xl mb-4 text-xs sm:text-sm text-center font-bold flex items-center justify-center gap-2">
+                    <x-icon name="construction" class="w-4 h-4 shrink-0" />
+                    <span>{{ $settings['maintenance_message'] ?? 'Maintenance in progress.' }}</span>
                 </div>
             @elseif(!empty(trim((string) ($settings['announcement_banner'] ?? ''))))
-                <div class="bg-pop-yellow/90 border-2 border-ink text-ink p-3 rounded-xl mb-4 text-xs sm:text-sm text-center font-bold">
-                    📣 {{ $settings['announcement_banner'] }}
+                <div class="bg-pop-yellow/90 border-2 border-ink text-ink p-3 rounded-xl mb-4 text-xs sm:text-sm text-center font-bold flex items-center justify-center gap-2">
+                    <x-icon name="megaphone" class="w-4 h-4 shrink-0" />
+                    <span>{{ $settings['announcement_banner'] }}</span>
                 </div>
             @endif
 
@@ -178,7 +180,10 @@
 
             <!-- Error Banner -->
             <div id="error-msg" class="hidden bg-red-50 border-2 border-red-600 text-red-700 p-3 rounded-xl mb-4 text-xs sm:text-sm text-center font-bold">
-                🚫 <span id="error-text">Nickname required!</span>
+                <span class="inline-flex items-center justify-center gap-1.5">
+                    <x-icon name="ban" class="w-4 h-4 shrink-0" />
+                    <span id="error-text">Nickname required!</span>
+                </span>
             </div>
 
             <div id="setup-form" class="space-y-5">
@@ -222,25 +227,25 @@
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                             <button type="button" id="lobby-create-btn" onclick="openCreateModal()"
                                 class="w-full btn-pop bg-pop-blue hover:bg-sky-300 font-black py-3.5 sm:py-4 rounded-xl sm:rounded-2xl text-sm sm:text-base uppercase tracking-wider flex items-center justify-center gap-2">
-                                <span>🎨</span>
+                                <x-icon name="palette" class="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
                                 <span>{{ $settings['cms_lobby_create_btn'] ?? 'Create Room' }}</span>
                             </button>
                             <button type="button" id="lobby-quickplay-btn" onclick="quickPlay()"
                                 class="w-full btn-pop bg-pop-green hover:bg-green-300 font-black py-3.5 sm:py-4 rounded-xl sm:rounded-2xl text-sm sm:text-base uppercase tracking-wider flex items-center justify-center gap-2">
-                                <span>⚡</span>
+                                <x-icon name="bolt" class="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
                                 <span>Quick Play</span>
                             </button>
                         </div>
                     @elseif($allowRoomCreation)
                         <button type="button" id="lobby-create-btn" onclick="openCreateModal()"
                             class="w-full btn-pop bg-pop-blue hover:bg-sky-300 font-black py-3.5 sm:py-4 rounded-xl sm:rounded-2xl text-sm sm:text-base uppercase tracking-wider flex items-center justify-center gap-2">
-                            <span>🎨</span>
+                            <x-icon name="palette" class="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
                             <span>{{ $settings['cms_lobby_create_btn'] ?? 'Create Room' }}</span>
                         </button>
                     @elseif($allowPublicRooms)
                         <button type="button" id="lobby-quickplay-btn" onclick="quickPlay()"
                             class="w-full btn-pop bg-pop-green hover:bg-green-300 font-black py-3.5 sm:py-4 rounded-xl sm:rounded-2xl text-sm sm:text-base uppercase tracking-wider flex items-center justify-center gap-2">
-                            <span>⚡</span>
+                            <x-icon name="bolt" class="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
                             <span>Quick Play</span>
                         </button>
                         <p class="text-[11px] font-bold text-ink/55 text-center">New room creation is temporarily paused by admin.</p>
@@ -279,8 +284,9 @@
                         <h2 class="font-black text-sm sm:text-base uppercase tracking-wider text-ink truncate">Open Public Rooms</h2>
                         <span id="public-rooms-count" class="font-mono text-[11px] font-black px-2 py-0.5 rounded-md bg-pop-yellow border border-ink tabular-nums">0</span>
                     </div>
-                    <button type="button" onclick="loadPublicRooms(true)" class="px-2.5 py-1 rounded-lg border-2 border-ink bg-paper hover:bg-pop-blue/40 text-xs font-black transition-colors shrink-0">
-                        ↻ Refresh
+                    <button type="button" onclick="loadPublicRooms(true)" class="px-2.5 py-1 rounded-lg border-2 border-ink bg-paper hover:bg-pop-blue/40 text-xs font-black transition-colors shrink-0 inline-flex items-center gap-1.5">
+                        <x-icon name="refresh" class="w-3.5 h-3.5 shrink-0" />
+                        <span>Refresh</span>
                     </button>
                 </div>
 
@@ -312,8 +318,9 @@
                 @endforeach
                 @if(($settings['cms_show_pwa_prompt'] ?? '1') === '1')
                     <span class="text-ink/25">&bull;</span>
-                    <button type="button" onclick="showPwaPrompt()" class="hover:text-ink hover:underline inline-flex items-center gap-1 text-ink font-black transition-colors">
-                        <span>📲</span> Install App
+                    <button type="button" onclick="showPwaPrompt()" class="hover:text-ink hover:underline inline-flex items-center gap-1.5 text-ink font-black transition-colors">
+                        <x-icon name="install" class="w-3.5 h-3.5 shrink-0" />
+                        <span>Install App</span>
                     </button>
                 @endif
             </div>
