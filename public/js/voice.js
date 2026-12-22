@@ -21,6 +21,7 @@ class VoiceChatManager {
         this.joining = false;
         this.muted = false;
         this.drawerForceMuted = false;
+        this.dictationPrivacyMute = false;
         this.listenOnly = false;
         this.localStream = null;
 
@@ -92,10 +93,15 @@ class VoiceChatManager {
 
     applyLocalTrackMute() {
         if (!this.localStream) return;
-        const effectiveMuted = this.muted || this.drawerForceMuted;
+        const effectiveMuted = this.muted || this.drawerForceMuted || this.dictationPrivacyMute;
         this.localStream.getAudioTracks().forEach(track => {
             track.enabled = !effectiveMuted;
         });
+    }
+
+    setDictationPrivacyMute(active) {
+        this.dictationPrivacyMute = Boolean(active);
+        this.applyLocalTrackMute();
     }
 
     async toggleJoin() {
@@ -625,6 +631,7 @@ class VoiceChatManager {
                 joinBtn.title = this.joined
                     ? 'Leave audio chat'
                     : (this.allowedNow ? 'Join room audio chat' : this.phaseRestrictionMessage());
+                    pus
             }
         }
 

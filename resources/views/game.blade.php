@@ -35,6 +35,9 @@
                     : \App\Models\Setting::effectiveVoiceChatScope(),
                 'voiceMuteDrawer' => ($settings['voice_mute_drawer'] ?? '1') === '1',
                 'voiceMaxParticipants' => max(2, min(40, (int) ($settings['voice_max_participants'] ?? 12))),
+                'voiceGuessEnabled' => ($settings['voice_guess_enabled'] ?? '1') === '1',
+                'voiceGuessAutoSubmit' => ($settings['voice_guess_auto_submit'] ?? '1') === '1',
+                'voiceGuessLang' => \App\Models\Setting::normalizeVoiceGuessLang((string) ($settings['voice_guess_lang'] ?? 'en-US')),
             ];
         @endphp
         const APP_ROOT = @json(rtrim(url('/'), '/') . '/');
@@ -616,9 +619,14 @@
                     <span id="chat-typing-desktop" class="text-[11px] font-bold text-gray-500 truncate"></span>
                     <span id="chat-char-count-desktop" class="hidden font-mono text-[10px] font-bold text-gray-500 tabular-nums shrink-0">0/255</span>
                 </div>
-                <form onsubmit="sendChat(event)" class="flex gap-2">
-                    <input type="text" id="chat-input" maxlength="255" class="flex-1 border-[2.5px] border-ink rounded-xl px-3.5 py-2.5 font-bold text-sm focus:outline-none focus:bg-paper" placeholder="Type guess or chat..." autocomplete="off">
-                    <button type="submit" id="chat-send-btn" class="neo-btn bg-pop-yellow hover:bg-yellow-300 px-3.5 py-2 rounded-xl font-black text-sm shrink-0">Send</button>
+                <form onsubmit="sendChat(event)" class="flex items-center gap-1.5">
+                    <input type="text" id="chat-input" maxlength="255" class="flex-1 min-w-0 border-[2.5px] border-ink rounded-xl px-3 py-2.5 font-bold text-sm focus:outline-none focus:bg-paper" placeholder="Type guess or chat..." autocomplete="off">
+                    <button type="button" id="voice-guess-btn-desktop" onclick="toggleVoiceGuess('desktop')"
+                        title="Speak guess (Voice-to-Text)" aria-label="Speak guess with microphone" aria-pressed="false"
+                        class="hidden neo-btn bg-white hover:bg-pop-yellow w-10 h-10 rounded-xl items-center justify-center text-ink shrink-0 transition-colors">
+                        <x-icon name="mic" class="w-4 h-4 shrink-0" />
+                    </button>
+                    <button type="submit" id="chat-send-btn" class="neo-btn bg-pop-yellow hover:bg-yellow-300 px-3.5 py-2.5 rounded-xl font-black text-sm shrink-0">Send</button>
                 </form>
             </div>
         </aside>
@@ -648,6 +656,11 @@
                     </div>
                     <form onsubmit="sendChatMobile(event)" class="flex items-center gap-1.5 sm:gap-2">
                         <input type="text" id="chat-input-mobile" maxlength="255" enterkeyhint="send" class="flex-1 min-w-0 border-[2.5px] border-ink rounded-xl px-3 py-2 font-bold outline-none text-base leading-tight" placeholder="Type guess or chat..." autocomplete="off">
+                        <button type="button" id="voice-guess-btn-mobile" onclick="toggleVoiceGuess('mobile')" onmousedown="event.preventDefault()"
+                            title="Speak guess (Voice-to-Text)" aria-label="Speak guess with microphone" aria-pressed="false"
+                            class="hidden neo-btn bg-white hover:bg-pop-yellow w-9 h-9 rounded-xl items-center justify-center text-ink shrink-0 transition-colors">
+                            <x-icon name="mic" class="w-4 h-4 shrink-0" />
+                        </button>
                         <button type="submit" id="chat-send-btn-mobile" onmousedown="event.preventDefault()" class="neo-btn bg-pop-pink px-3.5 py-2 rounded-xl font-black text-xs shrink-0">Send</button>
                         <button type="button" id="chat-sfx-btn-mobile" onclick="toggleChatSfxUI()" onmousedown="event.preventDefault()" title="Toggle chat message sound" aria-label="Toggle chat message sound" class="{{ $initChatSfxMode === 'hidden' ? 'hidden' : 'inline-flex' }} neo-btn bg-white hover:bg-pop-yellow w-9 h-9 rounded-xl font-black items-center justify-center shrink-0"><x-icon :name="$initChatSfxMode === 'disabled' ? 'bell-off' : 'bell'" class="w-4 h-4 shrink-0" /></button>
                         <button type="button" id="kb-dismiss-btn" onclick="dismissMobileKeyboard()" title="Hide keyboard" aria-label="Hide keyboard" class="hidden neo-btn bg-paper hover:bg-pop-yellow w-9 h-9 rounded-xl font-black text-sm items-center justify-center shrink-0">&darr;</button>

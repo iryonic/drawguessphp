@@ -137,6 +137,9 @@ class Setting extends Model
             'close_guess_hints_enabled' => '1',
             'close_guess_cooldown_seconds' => '10',
             'reactions_enabled' => '1',
+            'voice_guess_enabled' => '1',
+            'voice_guess_auto_submit' => '1',
+            'voice_guess_lang' => 'en-US',
             'profanity_filter_enabled' => '1',
             'blocked_words' => '',
 
@@ -516,6 +519,31 @@ class Setting extends Model
     }
 
     /**
+     * @return array<string, string>
+     */
+    public static function voiceGuessLanguages(): array
+    {
+        return [
+            'en-US' => 'English (US)',
+            'en-GB' => 'English (UK)',
+            'en-IN' => 'English (India)',
+            'en-AU' => 'English (Australia)',
+            'es-ES' => 'Spanish (es-ES)',
+            'fr-FR' => 'French (fr-FR)',
+            'de-DE' => 'German (de-DE)',
+            'hi-IN' => 'Hindi (hi-IN)',
+            'auto' => 'Browser Auto-Detect',
+        ];
+    }
+
+    public static function normalizeVoiceGuessLang(?string $lang): string
+    {
+        $trimmed = trim((string) $lang);
+
+        return array_key_exists($trimmed, static::voiceGuessLanguages()) ? $trimmed : 'en-US';
+    }
+
+    /**
      * Evaluate whether a new player may join this room right now.
      *
      * @return array{allowed: bool, reason: string}
@@ -654,6 +682,9 @@ class Setting extends Model
             'voice_mute_drawer' => static::getBool('voice_mute_drawer', true),
             'voice_max_participants' => max(2, min(40, static::getInt('voice_max_participants', 12))),
             'voice_ice_servers' => static::voiceIceServers(),
+            'voice_guess_enabled' => static::getBool('voice_guess_enabled', true),
+            'voice_guess_auto_submit' => static::getBool('voice_guess_auto_submit', true),
+            'voice_guess_lang' => static::normalizeVoiceGuessLang(static::getString('voice_guess_lang', 'en-US')),
         ];
 
         foreach (static::soundCues() as $cueKey => $meta) {

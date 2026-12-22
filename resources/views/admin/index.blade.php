@@ -236,6 +236,12 @@
                             {{ $dashVoiceLabel }}
                         </span>
                     </div>
+                    <div class="flex justify-between">
+                        <span class="text-gray-600">Speak-to-guess</span>
+                        <span class="font-bold {{ ($settings['voice_guess_enabled'] ?? '1') === '1' ? 'text-green-700' : 'text-red-700' }}">
+                            {{ ($settings['voice_guess_enabled'] ?? '1') === '1' ? (($settings['voice_guess_auto_submit'] ?? '1') === '1' ? 'Auto-Send' : 'Review First') : 'Disabled' }}
+                        </span>
+                    </div>
                     @php
                         $dashMidgameEnabled = ($settings['allow_midgame_join'] ?? '1') === '1';
                         $dashMidgameVis = $settings['midgame_join_visibility'] ?? 'all';

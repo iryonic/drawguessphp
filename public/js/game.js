@@ -1311,7 +1311,16 @@ async function syncState() {
                 sfx.syncConfigFromPayload(data.features);
             }
             skipTurnEnabled = data.features.skip_turn_enabled !== false;
+            if (typeof syncVoiceGuessConfig === 'function') {
+                syncVoiceGuessConfig(data.features);
+            }
             syncChatSfxButtonsUI();
+        }
+
+        if (data.round && typeof data.round.word_len === 'number') {
+            gameState.currentWordLen = data.round.word_len;
+        } else if (!data.round || !['countdown', 'drawing'].includes(data.round.status)) {
+            gameState.currentWordLen = 0;
         }
 
         // Round Change / Data Sync
@@ -1900,13 +1909,18 @@ function showTurnNotification() {
 
 function syncChatInputState() {
     const locked = Boolean(gameState.isDrawer && (gameState.status === 'drawing' || gameState.status === 'countdown'));
+    if (locked && typeof stopVoiceGuess === 'function') {
+        stopVoiceGuess(true);
+    }
     const inputs = [getEl('chat-input'), getEl('chat-input-mobile')];
     const btns = [getEl('chat-send-btn'), getEl('chat-send-btn-mobile')];
 
     inputs.forEach(el => {
         if (!el) return;
         el.disabled = locked;
-        el.placeholder = locked ? "You're drawing — chat disabled" : "Type guess or chat...";
+        if (typeof voiceGuessState === 'undefined' || !voiceGuessState.listening) {
+            el.placeholder = locked ? "You're drawing — chat disabled" : "Type or speak guess...";
+        }
         el.classList.toggle('bg-gray-100', locked);
         el.classList.toggle('text-gray-400', locked);
     });
@@ -1916,6 +1930,9 @@ function syncChatInputState() {
         btn.classList.toggle('opacity-50', locked);
         btn.classList.toggle('cursor-not-allowed', locked);
     });
+    if (typeof syncVoiceGuessUI === 'function') {
+        syncVoiceGuessUI();
+    }
 }
 
 function updatePlayers(players, drawerId, amHost = false) {
@@ -2095,17 +2112,27 @@ function renderTypingIndicators() {
         text = `${names.length} players are typing...`;
     }
 
+    const isDictating = typeof voiceGuessState !== 'undefined' && Boolean(voiceGuessState.listening);
+    const listeningDesktop = isDictating && voiceGuessState.activeKind === 'desktop';
+    const listeningMobile = isDictating && voiceGuessState.activeKind === 'mobile';
+
     const desktopEl = document.getElementById('chat-typing-desktop');
-    if (desktopEl) desktopEl.textContent = text;
+    if (desktopEl) {
+        desktopEl.textContent = listeningDesktop ? 'Listening — speak your guess...' : text;
+        desktopEl.classList.toggle('text-pop-red', listeningDesktop);
+    }
 
     const mobileEl = document.getElementById('chat-typing-mobile');
-    if (mobileEl) mobileEl.textContent = text;
+    if (mobileEl) {
+        mobileEl.textContent = listeningMobile ? 'Listening — speak your guess...' : text;
+        mobileEl.classList.toggle('text-pop-red', listeningMobile);
+    }
 
     const mobileMeta = document.getElementById('chat-meta-mobile');
     const mobileCount = document.getElementById('chat-char-count-mobile');
     if (mobileMeta) {
         const countVisible = Boolean(mobileCount && !mobileCount.classList.contains('hidden'));
-        mobileMeta.classList.toggle('hidden', !text && !countVisible);
+        mobileMeta.classList.toggle('hidden', !listeningMobile && !text && !countVisible);
     }
 }
 
@@ -3173,6 +3200,280 @@ function updateChatCharCounter(kind, len) {
     }
 }
 
+const voiceGuessState = {
+    enabled: !window.GAME_CONFIG || window.GAME_CONFIG.voiceGuessEnabled !== false,
+    autoSubmit: !window.GAME_CONFIG || window.GAME_CONFIG.voiceGuessAutoSubmit !== false,
+    lang: (window.GAME_CONFIG && window.GAME_CONFIG.voiceGuessLang) ? String(window.GAME_CONFIG.voiceGuessLang) : 'en-US',
+    listening: false,
+    activeKind: 'desktop',
+    recognition: null,
+    abortedByUser: false,
+    finalTranscript: '',
+};
+
+function getSpeechRecognitionCtor() {
+    return window.SpeechRecognition || window.webkitSpeechRecognition || null;
+}
+
+function isSpeechGuessSupported() {
+    return Boolean(getSpeechRecognitionCtor());
+}
+
+function syncVoiceGuessConfig(features) {
+    if (!features || typeof features !== 'object') return;
+    if (typeof features.voice_guess_enabled === 'boolean') {
+        voiceGuessState.enabled = features.voice_guess_enabled;
+    }
+    if (typeof features.voice_guess_auto_submit === 'boolean') {
+        voiceGuessState.autoSubmit = features.voice_guess_auto_submit;
+    }
+    if (typeof features.voice_guess_lang === 'string' && features.voice_guess_lang.trim() !== '') {
+        voiceGuessState.lang = features.voice_guess_lang.trim();
+    }
+    if (!voiceGuessState.enabled && voiceGuessState.listening) {
+        stopVoiceGuess(true);
+    }
+    syncVoiceGuessUI();
+}
+
+function syncVoiceGuessUI() {
+    const supported = isSpeechGuessSupported() && voiceGuessState.enabled;
+    const locked = Boolean(gameState.isDrawer && (gameState.status === 'drawing' || gameState.status === 'countdown'));
+
+    [
+        ['desktop', 'voice-guess-btn-desktop', 'chat-input'],
+        ['mobile', 'voice-guess-btn-mobile', 'chat-input-mobile'],
+    ].forEach(([kind, btnId, inputId]) => {
+        const btn = document.getElementById(btnId);
+        const input = document.getElementById(inputId);
+        const isListeningHere = voiceGuessState.listening && voiceGuessState.activeKind === kind;
+
+        if (btn) {
+            btn.classList.toggle('hidden', !supported);
+            btn.classList.toggle('inline-flex', supported);
+            btn.disabled = locked;
+            btn.setAttribute('aria-pressed', isListeningHere ? 'true' : 'false');
+            btn.classList.toggle('opacity-45', locked);
+            btn.classList.toggle('cursor-not-allowed', locked);
+            btn.classList.toggle('bg-pop-red', isListeningHere);
+            btn.classList.toggle('text-white', isListeningHere);
+            btn.classList.toggle('animate-pulse', isListeningHere);
+            btn.classList.toggle('bg-white', !isListeningHere);
+            btn.classList.toggle('text-ink', !isListeningHere);
+            btn.title = locked
+                ? 'Voice guess disabled while you draw'
+                : (isListeningHere ? 'Listening... tap to stop' : (voiceGuessState.autoSubmit ? 'Speak your guess (auto-sends)' : 'Speak to fill guess'));
+        }
+
+        if (input && !locked) {
+            input.placeholder = isListeningHere ? 'Listening... speak your guess' : 'Type or speak guess...';
+        }
+    });
+
+    if (typeof renderTypingIndicators === 'function') {
+        renderTypingIndicators();
+    }
+}
+
+function normalizeSpokenGuess(rawText) {
+    let text = String(rawText || '').replace(/\s+/g, ' ').trim();
+    if (!text) return '';
+
+    text = text.replace(/[.,!?;:"'…]+$/g, '').trim();
+    const withoutPrefix = text.replace(
+        /^(?:i think it's|i think it is|it might be|could it be|is it an|is it a|is it|it's an|it's a|it is an|it is a|it's|maybe|probably|my guess is|guess)\s+/i,
+        ''
+    ).trim();
+
+    if (withoutPrefix.length > 0) {
+        text = withoutPrefix.replace(/[.,!?;:"'…]+$/g, '').trim();
+    }
+
+    return text.slice(0, 255);
+}
+
+function pickBestSpokenAlternative(resultItem) {
+    if (!resultItem || resultItem.length === 0) return '';
+    const candidates = [];
+    for (let i = 0; i < resultItem.length; i++) {
+        const cleaned = normalizeSpokenGuess(resultItem[i] && resultItem[i].transcript);
+        if (cleaned) candidates.push(cleaned);
+    }
+    if (candidates.length === 0) return '';
+
+    const targetLen = Number(gameState.currentWordLen || 0);
+    if (gameState.status === 'drawing' && targetLen > 0) {
+        const exactLenMatch = candidates.find(c => c.replace(/\s+/g, '').length === targetLen);
+        if (exactLenMatch) return exactLenMatch;
+    }
+
+    return candidates[0];
+}
+
+function stopVoiceGuess(abortSilently = false) {
+    voiceGuessState.abortedByUser = Boolean(abortSilently);
+    if (voiceGuessState.recognition) {
+        try {
+            if (abortSilently && typeof voiceGuessState.recognition.abort === 'function') {
+                voiceGuessState.recognition.abort();
+            } else {
+                voiceGuessState.recognition.stop();
+            }
+        } catch (e) { }
+    }
+    if (abortSilently) {
+        voiceGuessState.listening = false;
+        voiceGuessState.recognition = null;
+        if (window.voiceChat && typeof window.voiceChat.setDictationPrivacyMute === 'function') {
+            window.voiceChat.setDictationPrivacyMute(false);
+        }
+        syncVoiceGuessUI();
+    }
+}
+
+function toggleVoiceGuess(kind = 'desktop') {
+    if (!voiceGuessState.enabled) {
+        showToast({ type: 'system', username: 'Voice Guess', message: 'Voice guessing is disabled by administrator.' });
+        return;
+    }
+    if (!isSpeechGuessSupported()) {
+        showToast({ type: 'system', username: 'Voice Guess', message: 'Speech recognition is not supported in this browser.' });
+        return;
+    }
+    if (gameState.isDrawer && (gameState.status === 'drawing' || gameState.status === 'countdown')) {
+        showToast({ type: 'system', username: 'Voice Guess', message: 'You cannot speak guesses while drawing!' });
+        return;
+    }
+    if (!window.isSecureContext) {
+        showToast({ type: 'system', username: 'Voice Guess', message: 'Voice recognition requires HTTPS or localhost.' });
+        return;
+    }
+
+    if (voiceGuessState.listening) {
+        const sameTarget = voiceGuessState.activeKind === kind;
+        stopVoiceGuess(false);
+        if (sameTarget) return;
+    }
+
+    const Ctor = getSpeechRecognitionCtor();
+    const inputId = kind === 'mobile' ? 'chat-input-mobile' : 'chat-input';
+    const input = document.getElementById(inputId);
+    if (!Ctor || !input) return;
+
+    const recognition = new Ctor();
+    recognition.continuous = false;
+    recognition.interimResults = true;
+    recognition.maxAlternatives = 3;
+    if (voiceGuessState.lang && voiceGuessState.lang !== 'auto') {
+        recognition.lang = voiceGuessState.lang;
+    } else if (navigator.language) {
+        recognition.lang = navigator.language;
+    }
+
+    voiceGuessState.activeKind = kind;
+    voiceGuessState.recognition = recognition;
+    voiceGuessState.abortedByUser = false;
+    voiceGuessState.finalTranscript = '';
+
+    let submittedFromSession = false;
+
+    recognition.onstart = () => {
+        voiceGuessState.listening = true;
+        if (window.voiceChat && typeof window.voiceChat.setDictationPrivacyMute === 'function') {
+            window.voiceChat.setDictationPrivacyMute(true);
+        }
+        syncVoiceGuessUI();
+    };
+
+    recognition.onresult = (event) => {
+        let interim = '';
+        let committed = '';
+
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+            const resItem = event.results[i];
+            if (resItem.isFinal) {
+                committed = pickBestSpokenAlternative(resItem);
+            } else {
+                const rawInterim = normalizeSpokenGuess(resItem[0] && resItem[0].transcript);
+                if (rawInterim) interim = rawInterim;
+            }
+        }
+
+        const preview = committed || interim;
+        if (preview) {
+            input.value = preview;
+            updateChatCharCounter(kind, preview.length);
+        }
+
+        if (committed) {
+            voiceGuessState.finalTranscript = committed;
+            try { recognition.stop(); } catch (e) { }
+        }
+    };
+
+    recognition.onerror = (event) => {
+        const errCode = event && event.error ? String(event.error) : '';
+        if (errCode === 'aborted' && voiceGuessState.abortedByUser) {
+            return;
+        }
+        const errMap = {
+            'no-speech': 'Did not hear anything — try speaking closer to the mic.',
+            'audio-capture': 'No microphone detected on this device.',
+            'not-allowed': 'Microphone permission denied — allow mic access to use voice guess.',
+            'service-not-allowed': 'Speech service blocked — requires HTTPS or localhost in Chrome/Edge.',
+            'network': 'Speech recognition network error — try again.',
+        };
+        if (errMap[errCode]) {
+            showToast({ type: 'system', username: 'Voice Guess', message: errMap[errCode] });
+        }
+    };
+
+    recognition.onend = () => {
+        const finalText = (voiceGuessState.finalTranscript || '').trim();
+        const shouldAutoSubmit = Boolean(
+            !voiceGuessState.abortedByUser
+            && finalText.length > 0
+            && voiceGuessState.autoSubmit
+            && !(gameState.isDrawer && (gameState.status === 'drawing' || gameState.status === 'countdown'))
+        );
+
+        voiceGuessState.listening = false;
+        voiceGuessState.recognition = null;
+        if (window.voiceChat && typeof window.voiceChat.setDictationPrivacyMute === 'function') {
+            window.voiceChat.setDictationPrivacyMute(false);
+        }
+        syncVoiceGuessUI();
+
+        if (!voiceGuessState.abortedByUser && finalText.length > 0 && !submittedFromSession) {
+            submittedFromSession = true;
+            if (shouldAutoSubmit) {
+                input.value = '';
+                updateChatCharCounter(kind, 0);
+                broadcastTypingState(false);
+                submitChat(finalText, input);
+            } else {
+                input.value = finalText;
+                updateChatCharCounter(kind, finalText.length);
+                try { input.focus(); } catch (e) { }
+            }
+        }
+    };
+
+    try {
+        recognition.start();
+    } catch (e) {
+        voiceGuessState.listening = false;
+        voiceGuessState.recognition = null;
+        if (window.voiceChat && typeof window.voiceChat.setDictationPrivacyMute === 'function') {
+            window.voiceChat.setDictationPrivacyMute(false);
+        }
+        syncVoiceGuessUI();
+        showToast({ type: 'system', username: 'Voice Guess', message: 'Could not start microphone dictation.' });
+    }
+}
+
+window.toggleVoiceGuess = toggleVoiceGuess;
+
 function initChatExperienceHooks() {
     [
         ['desktop', 'chat-input', 'chat-box'],
@@ -3203,6 +3504,7 @@ function initChatExperienceHooks() {
         }
     });
     updateChatLiveBadge(true);
+    syncVoiceGuessUI();
 }
 
 function scheduleChatPoll(delayMs = 1000) {
@@ -3220,6 +3522,9 @@ function scheduleChatPoll(delayMs = 1000) {
 
 async function submitChatFromInput(e, inputId) {
     if (e) e.preventDefault();
+    if (typeof voiceGuessState !== 'undefined' && voiceGuessState.listening) {
+        stopVoiceGuess(true);
+    }
 
     const input = document.getElementById(inputId);
     if (!input) return;
@@ -4040,6 +4345,9 @@ window.dismissMobileKeyboard = dismissMobileKeyboard;
 
 const stopAllGameAudio = () => {
     try {
+        if (typeof stopVoiceGuess === 'function') {
+            stopVoiceGuess(true);
+        }
         if (window.rtCanvasMesh && typeof window.rtCanvasMesh.destroy === 'function') {
             window.rtCanvasMesh.destroy();
         }

@@ -335,4 +335,57 @@ class VoiceChatTest extends TestCase
             ->postJson('/api/voice/state', ['joined' => true])
             ->assertStatus(403);
     }
+
+    public function test_admin_controls_voice_guessing_feature_config_and_language(): void
+    {
+        $admin = $this->createAdmin();
+        $room = Room::factory()->create();
+        $player = Player::factory()->for($room)->host()->create(['session_token' => 'vg_tok']);
+        $room->update(['host_id' => $player->id]);
+
+        $this->actingAs($admin, 'admin')
+            ->get('/admin/settings')
+            ->assertOk()
+            ->assertSee('Speak-to-Guess (Hands-Free Voice Guessing)')
+            ->assertSee('voice_guess_lang', false);
+
+        // 1. Update language + switch to Review First (auto_submit off)
+        $payload = array_merge(Setting::defaults(), [
+            'voice_guess_enabled' => '1',
+            'voice_guess_lang' => 'en-IN',
+        ]);
+        unset($payload['maintenance_mode'], $payload['voice_guess_auto_submit']);
+
+        $this->actingAs($admin, 'admin')
+            ->put('/admin/settings', $payload)
+            ->assertRedirect('/admin/settings');
+
+        $this->assertSame('1', Setting::getString('voice_guess_enabled'));
+        $this->assertSame('0', Setting::getString('voice_guess_auto_submit'));
+        $this->assertSame('en-IN', Setting::getString('voice_guess_lang'));
+
+        $this->actingAs($admin, 'admin')
+            ->get('/admin')
+            ->assertOk()
+            ->assertSee('Speak-to-guess')
+            ->assertSee('Review First');
+
+        $this->withHeaders(['X-Player-Token' => $player->session_token])
+            ->postJson('/api/game/sync')
+            ->assertOk()
+            ->assertJsonPath('data.features.voice_guess_enabled', true)
+            ->assertJsonPath('data.features.voice_guess_auto_submit', false)
+            ->assertJsonPath('data.features.voice_guess_lang', 'en-IN');
+
+        // 2. Disable Speak-to-Guess globally -> sync reflects false immediately
+        unset($payload['voice_guess_enabled']);
+        $this->actingAs($admin, 'admin')
+            ->put('/admin/settings', $payload)
+            ->assertRedirect('/admin/settings');
+
+        $this->withHeaders(['X-Player-Token' => $player->session_token])
+            ->postJson('/api/game/sync')
+            ->assertOk()
+            ->assertJsonPath('data.features.voice_guess_enabled', false);
+    }
 }

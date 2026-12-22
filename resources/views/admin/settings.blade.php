@@ -378,6 +378,31 @@
                             </div>
                             <input type="checkbox" name="voice_mute_drawer" value="1" class="w-4 h-4 accent-ink shrink-0" {{ ($settings['voice_mute_drawer'] ?? '1') === '1' ? 'checked' : '' }}>
                         </label>
+
+                        <div class="p-3.5 rounded-xl bg-pop-yellow/20 border-2 border-ink space-y-2.5">
+                            <div class="flex items-center justify-between gap-3">
+                                <div>
+                                    <div class="text-sm font-bold">Speak-to-Guess (Hands-Free Voice Guessing)</div>
+                                    <div class="text-[11px] text-gray-700 font-medium">Adds a mic dictation button next to chat so players can speak guesses instead of typing</div>
+                                </div>
+                                <input type="checkbox" name="voice_guess_enabled" value="1" class="w-4 h-4 accent-ink shrink-0" {{ ($settings['voice_guess_enabled'] ?? '1') === '1' ? 'checked' : '' }}>
+                            </div>
+
+                            <label class="flex items-center justify-between gap-3 pt-2 border-t border-ink/15 cursor-pointer">
+                                <span class="text-xs font-semibold text-ink">Auto-submit final spoken phrase immediately (uncheck to place in input first)</span>
+                                <input type="checkbox" name="voice_guess_auto_submit" value="1" class="w-4 h-4 accent-ink shrink-0" {{ ($settings['voice_guess_auto_submit'] ?? '1') === '1' ? 'checked' : '' }}>
+                            </label>
+
+                            <div>
+                                <label for="voice_guess_lang" class="block text-xs font-bold text-ink mb-1">Speech Recognition Language</label>
+                                @php $vgLang = old('voice_guess_lang', $settings['voice_guess_lang'] ?? 'en-US'); @endphp
+                                <select id="voice_guess_lang" name="voice_guess_lang" class="studio-input w-full px-3 py-2 text-xs font-bold bg-white">
+                                    @foreach(\App\Models\Setting::voiceGuessLanguages() as $langCode => $langLabel)
+                                        <option value="{{ $langCode }}" {{ $vgLang === $langCode ? 'selected' : '' }}>{{ $langLabel }}</option>
+                                    @endforeach
+                                </select>
+                            </div>
+                        </div>
                     </div>
 
                     <div class="space-y-3">

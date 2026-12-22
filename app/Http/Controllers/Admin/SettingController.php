@@ -31,6 +31,8 @@ class SettingController extends Controller
         'results_music_enabled',
         'voice_chat_enabled',
         'voice_mute_drawer',
+        'voice_guess_enabled',
+        'voice_guess_auto_submit',
         'profanity_filter_enabled',
     ];
 
@@ -87,6 +89,10 @@ class SettingController extends Controller
 
         if (array_key_exists('midgame_initial_score_mode', $validated) && $validated['midgame_initial_score_mode'] !== null) {
             $validated['midgame_initial_score_mode'] = Setting::normalizeMidgameScoreMode((string) $validated['midgame_initial_score_mode']);
+        }
+
+        if (array_key_exists('voice_guess_lang', $validated) && $validated['voice_guess_lang'] !== null) {
+            $validated['voice_guess_lang'] = Setting::normalizeVoiceGuessLang((string) $validated['voice_guess_lang']);
         }
 
         foreach ($validated as $key => $value) {

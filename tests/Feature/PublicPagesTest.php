@@ -163,7 +163,12 @@ class PublicPagesTest extends TestCase
             ->assertSee('room-share-pill', false)
             ->assertSee('copy-code-btn', false)
             ->assertSee('copy-link-btn', false)
-            ->assertSee('copy-feedback-banner', false);
+            ->assertSee('copy-feedback-banner', false)
+            ->assertSee('voice-guess-btn-desktop', false)
+            ->assertSee('voice-guess-btn-mobile', false)
+            ->assertSee('voiceGuessEnabled', false)
+            ->assertSee('voiceGuessAutoSubmit', false)
+            ->assertSee('voiceGuessLang', false);
 
         $swScript = (string) file_get_contents(public_path('sw.js'));
         $this->assertStringContainsString('url.origin !== self.location.origin', $swScript);
@@ -173,6 +178,12 @@ class PublicPagesTest extends TestCase
         $this->assertStringContainsString('if (isMe && GAME_SHOW_CONFETTI && typeof confetti === \'function\')', $gameScript);
         $this->assertStringContainsString('function syncChoosingCountdownUI(', $gameScript);
         $this->assertStringContainsString('syncChoosingCountdownUI(left, false);', $gameScript);
+        $this->assertStringContainsString('function toggleVoiceGuess(', $gameScript);
+        $this->assertStringContainsString('function normalizeSpokenGuess(', $gameScript);
+        $this->assertStringContainsString('function pickBestSpokenAlternative(', $gameScript);
+
+        $voiceScript = (string) file_get_contents(public_path('js/voice.js'));
+        $this->assertStringContainsString('setDictationPrivacyMute(', $voiceScript);
 
         $this->get('/')
             ->assertOk()

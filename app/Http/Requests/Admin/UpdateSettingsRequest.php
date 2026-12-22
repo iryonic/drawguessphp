@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Admin;
 
 use App\Enums\RoomDifficulty;
+use App\Models\Setting;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -54,6 +55,9 @@ class UpdateSettingsRequest extends FormRequest
             'voice_chat_enabled' => ['nullable'],
             'voice_chat_scope' => ['nullable', 'string', Rule::in(['always', 'lobby_only', 'game_only', 'disabled'])],
             'voice_mute_drawer' => ['nullable'],
+            'voice_guess_enabled' => ['nullable'],
+            'voice_guess_auto_submit' => ['nullable'],
+            'voice_guess_lang' => ['nullable', 'string', Rule::in(array_keys(Setting::voiceGuessLanguages()))],
             'voice_max_participants' => ['nullable', 'integer', 'min:2', 'max:40'],
             'voice_ice_servers_json' => [
                 'nullable',
