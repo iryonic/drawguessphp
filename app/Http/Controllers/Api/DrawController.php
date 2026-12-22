@@ -9,6 +9,8 @@ use App\Http\Requests\Api\StoreStrokeRequest;
 use App\Services\DrawService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
 class DrawController extends Controller
@@ -97,5 +99,65 @@ class DrawController extends Controller
         } catch (RuntimeException $e) {
             return $this->errorResponse($e->getMessage(), $e->getCode() ?: 400);
         }
+    }
+
+    /**
+     * Lightweight room-scoped WebRTC DataChannel signaling relay for sub-15ms canvas streaming.
+     */
+    public function rtcSignal(Request $request): JsonResponse
+    {
+        $me = $this->currentPlayer($request);
+        $roomId = (int) $me->room_id;
+        $peerIds = DB::table('players')
+            ->where('room_id', $roomId)
+            ->where('id', '!=', $me->id)
+            ->pluck('id')
+            ->map(static fn ($id): int => (int) $id)
+            ->all();
+
+        $outbound = $request->input('outbound', []);
+        if (is_array($outbound) && ! empty($outbound) && ! empty($peerIds)) {
+            $perTarget = [];
+            foreach (array_slice($outbound, 0, 20) as $sig) {
+                if (! is_array($sig)) {
+                    continue;
+                }
+                $targetId = (int) ($sig['target_id'] ?? 0);
+                $type = (string) ($sig['type'] ?? '');
+                if (! in_array($targetId, $peerIds, true) || ! in_array($type, ['offer', 'answer', 'ice', 'bye'], true)) {
+                    continue;
+                }
+                $perTarget[$targetId][] = [
+                    'sender_id' => (int) $me->id,
+                    'type' => $type,
+                    'payload' => isset($sig['payload']) ? mb_substr((string) $sig['payload'], 0, 16000) : null,
+                ];
+            }
+
+            foreach ($perTarget as $targetId => $items) {
+                $pairKey = "rtc_draw:pair:{$roomId}:{$me->id}:{$targetId}";
+                $existing = Cache::get($pairKey, []);
+                $merged = array_merge(is_array($existing) ? $existing : [], $items);
+                if (count($merged) > 30) {
+                    $merged = array_slice($merged, -30);
+                }
+                Cache::put($pairKey, $merged, 30);
+            }
+        }
+
+        $signals = [];
+        foreach ($peerIds as $peerId) {
+            $pairKey = "rtc_draw:pair:{$roomId}:{$peerId}:{$me->id}";
+            $pairSignals = Cache::pull($pairKey, []);
+            if (is_array($pairSignals) && ! empty($pairSignals)) {
+                foreach ($pairSignals as $item) {
+                    $signals[] = $item;
+                }
+            }
+        }
+
+        return $this->successResponse([
+            'signals' => $signals,
+        ]);
     }
 }

@@ -3,7 +3,7 @@
  * Enhanced caching strategy with automatic updates.
  */
 
-const CACHE_VERSION = 'v20261213-5';
+const CACHE_VERSION = 'v20261217-2';
 const CACHE_NAME = 'draw-guess-' + CACHE_VERSION;
 
 const STATIC_ASSETS = [
@@ -70,6 +70,11 @@ self.addEventListener('fetch', event => {
         return;
     }
 
+    // Never intercept third-party CDN/font/external requests from the Service Worker
+    if (url.origin !== self.location.origin) {
+        return;
+    }
+
     // NETWORK ONLY: API, Admin calls, and Web App Manifests (must never serve stale icons/metadata)
     if (
         url.pathname.includes('/api/') ||
@@ -111,12 +116,14 @@ self.addEventListener('fetch', event => {
     event.respondWith(
         caches.open(CACHE_NAME).then(cache => {
             return cache.match(event.request).then(response => {
-                const fetchPromise = fetch(event.request).then(networkResponse => {
-                    if (networkResponse.status === 200) {
-                        cache.put(event.request, networkResponse.clone());
-                    }
-                    return networkResponse;
-                });
+                const fetchPromise = fetch(event.request)
+                    .then(networkResponse => {
+                        if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
+                            cache.put(event.request, networkResponse.clone());
+                        }
+                        return networkResponse;
+                    })
+                    .catch(() => response || (typeof Response.error === 'function' ? Response.error() : new Response('', { status: 504, statusText: 'Offline' })));
                 return response || fetchPromise;
             });
         })

@@ -15,6 +15,10 @@ class Player extends Model
 
     public $timestamps = false;
 
+    protected $attributes = [
+        'can_draw' => true,
+    ];
+
     protected $fillable = [
         'room_id',
         'username',
@@ -22,6 +26,7 @@ class Player extends Model
         'score',
         'is_host',
         'turn_order',
+        'can_draw',
         'voice_joined',
         'voice_muted',
         'voice_joined_at',
@@ -43,6 +48,7 @@ class Player extends Model
             'score' => 'integer',
             'is_host' => 'boolean',
             'turn_order' => 'integer',
+            'can_draw' => 'boolean',
             'voice_joined' => 'boolean',
             'voice_muted' => 'boolean',
             'voice_joined_at' => 'datetime',

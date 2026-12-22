@@ -320,8 +320,19 @@
         <x-icon name="alert-triangle" class="w-4 h-4 animate-pulse shrink-0" /> Connection Lost. Reconnecting...
     </div>
 
+    <!-- Global Top-Layer Copy Feedback Banner (Always above header, canvas, and overlays) -->
+    <div id="copy-feedback-banner" role="status" aria-live="polite"
+        class="fixed top-3 left-1/2 -translate-x-1/2 z-[190] pointer-events-none opacity-0 -translate-y-3 transition-all duration-200">
+        <div class="inline-flex items-center gap-2 bg-ink text-white border-2 border-ink px-3.5 py-1.5 rounded-full shadow-[3px_3px_0px_#ffeb3b] text-xs font-black tracking-wide whitespace-nowrap">
+            <span class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-pop-green text-ink shrink-0">
+                <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+            </span>
+            <span id="copy-feedback-text">Invite link copied!</span>
+        </div>
+    </div>
+
     <!-- Header / Top Bar -->
-    <header class="glass-header border-b-[3px] border-ink shrink-0 z-50 relative px-2.5 sm:px-5 lg:px-7 py-2">
+    <header class="glass-header border-b-[3px] border-ink shrink-0 z-[120] relative px-2.5 sm:px-5 lg:px-7 py-2">
         <div class="flex flex-wrap md:flex-nowrap items-center justify-between gap-x-3 gap-y-2 max-w-[1920px] mx-auto">
             <!-- Logo & Room Code -->
             <div class="order-1 flex items-center gap-2 sm:gap-3 shrink-0">
@@ -334,14 +345,24 @@
                         {{ $settings['cms_game_logo'] ?? 'DRAWGUESS' }}
                     </h1>
                 @endif
-                <button type="button" onclick="copyRoomCode(event)" title="Copy invite link"
-                    class="relative flex items-center gap-1.5 sm:gap-2.5 bg-white border-[2.5px] border-ink rounded-xl px-2.5 sm:px-3.5 py-1 sm:py-1.5 cursor-pointer hover:bg-pop-blue transition-colors active:translate-y-0.5 shadow-[3px_3px_0px_#1e1e1e] group">
-                    <span id="room-code-display" class="font-mono font-black text-xs sm:text-base md:text-lg tracking-widest uppercase tabular-nums">{{ $room_code }}</span>
-                    <svg class="w-3.5 h-3.5 sm:w-4 sm:h-4 opacity-50 group-hover:opacity-100 transition-opacity shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
-                    <span id="copy-tooltip" class="absolute left-0 top-full mt-2 bg-ink text-white text-[10px] font-black py-1 px-2.5 rounded-lg opacity-0 transition-opacity pointer-events-none whitespace-nowrap shadow-md z-50">
-                        INVITE COPIED!
-                    </span>
-                </button>
+                <div id="room-share-pill" class="inline-flex items-stretch bg-white border-[2.5px] border-ink rounded-xl shadow-[3px_3px_0px_#1e1e1e] overflow-hidden shrink-0">
+                    <button type="button" id="copy-code-btn" onclick="copyRoomCode('code', event)" title="Copy room code" aria-label="Copy room code"
+                        class="flex items-center gap-1.5 px-2.5 sm:px-3 py-1 sm:py-1.5 hover:bg-pop-yellow/70 active:bg-pop-green transition-colors cursor-pointer group">
+                        <span class="hidden sm:inline text-[9px] font-black uppercase tracking-wider text-ink/50">Code</span>
+                        <span id="room-code-display" class="font-mono font-black text-xs sm:text-base md:text-lg tracking-widest uppercase tabular-nums">{{ $room_code }}</span>
+                        <span id="copy-code-icon" class="inline-flex items-center justify-center opacity-55 group-hover:opacity-100 transition-opacity shrink-0">
+                            <svg class="w-3.5 h-3.5 sm:w-4 sm:h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
+                        </span>
+                    </button>
+                    <div class="w-[2px] bg-ink self-stretch"></div>
+                    <button type="button" id="copy-link-btn" onclick="copyRoomCode('link', event)" title="Copy invite link" aria-label="Copy invite link"
+                        class="flex items-center gap-1 px-2 sm:px-2.5 py-1 sm:py-1.5 bg-pop-blue/25 hover:bg-pop-blue active:bg-pop-green transition-colors cursor-pointer font-black text-[11px] sm:text-xs text-ink group">
+                        <span id="copy-link-icon" class="inline-flex items-center justify-center shrink-0">
+                            <svg class="w-3.5 h-3.5 sm:w-4 sm:h-4" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/><path stroke-linecap="round" stroke-linejoin="round" d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/></svg>
+                        </span>
+                        <span id="copy-link-label" class="hidden sm:inline">Invite</span>
+                    </button>
+                </div>
             </div>
 
             <!-- Word/Status HUD (Own row on mobile, centered on md+) -->
@@ -422,6 +443,7 @@
             <div id="canvas-container" class="flex-1 min-h-0 w-full relative p-2 sm:p-4 lg:p-6 flex items-center justify-center bg-paper overflow-hidden">
                 <div class="canvas-wrapper relative border-[2.5px] sm:border-[3px] border-ink shadow-[4px_4px_0px_#1e1e1e] sm:shadow-[6px_6px_0px_#1e1e1e] rounded-xl sm:rounded-2xl bg-white overflow-hidden isolate shrink-0">
                     <canvas id="game-canvas" class="w-full h-full block cursor-crosshair touch-none select-none"></canvas>
+                    <canvas id="game-canvas-live" class="w-full h-full block absolute inset-0 pointer-events-none select-none z-10"></canvas>
 
                     <button type="button" id="canvas-download-btn" onclick="downloadCanvasPng()" title="Download canvas PNG" aria-label="Download canvas PNG"
                         class="hidden absolute top-2 right-2 z-30 w-8 h-8 rounded-lg border-2 border-ink bg-white/95 hover:bg-pop-green flex items-center justify-center shadow-[2px_2px_0px_#1e1e1e] transition-colors">
@@ -575,13 +597,27 @@
                         class="{{ $initChatSfxMode === 'hidden' ? 'hidden' : 'inline-flex' }} items-center justify-center bg-white hover:bg-pop-yellow w-6 h-6 rounded border border-ink leading-none transition-colors">
                         <x-icon :name="$initChatSfxMode === 'disabled' ? 'bell-off' : 'bell'" class="w-3.5 h-3.5 shrink-0" />
                     </button>
-                    <span class="font-mono text-[10px] bg-white px-2 py-0.5 rounded border border-ink">Live</span>
+                    <span id="chat-live-badge" class="inline-flex items-center gap-1 font-mono text-[10px] bg-white px-2 py-0.5 rounded border border-ink">
+                        <span id="chat-live-dot" class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                        <span id="chat-live-label">Live</span>
+                    </span>
                 </div>
             </div>
-            <div id="chat-box" class="flex-1 overflow-y-auto p-3.5 space-y-2.5 flex flex-col-reverse chat-pattern no-scrollbar"></div>
+            <div class="relative flex-1 min-h-0 flex flex-col overflow-hidden">
+                <div id="chat-box" class="flex-1 overflow-y-auto p-3.5 space-y-2 flex flex-col-reverse chat-pattern no-scrollbar"></div>
+                <button type="button" id="chat-scroll-btn-desktop" onclick="scrollChatToBottom('desktop')"
+                    class="hidden absolute bottom-2.5 left-1/2 -translate-x-1/2 z-10 neo-btn bg-pop-yellow hover:bg-yellow-300 text-ink px-3 py-1 rounded-full text-[11px] font-black items-center gap-1 shadow-sm whitespace-nowrap">
+                    <svg class="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14m0 0l-6-6m6 6l6-6"/></svg>
+                    <span>New messages</span>
+                </button>
+            </div>
             <div class="p-3 border-t-[2.5px] border-ink bg-white">
+                <div class="flex items-center justify-between gap-2 px-1 pb-1 min-h-[16px]" id="chat-meta-desktop">
+                    <span id="chat-typing-desktop" class="text-[11px] font-bold text-gray-500 truncate"></span>
+                    <span id="chat-char-count-desktop" class="hidden font-mono text-[10px] font-bold text-gray-500 tabular-nums shrink-0">0/255</span>
+                </div>
                 <form onsubmit="sendChat(event)" class="flex gap-2">
-                    <input type="text" id="chat-input" class="flex-1 border-[2.5px] border-ink rounded-xl px-3.5 py-2.5 font-bold text-sm focus:outline-none focus:bg-paper" placeholder="Type guess or chat..." autocomplete="off">
+                    <input type="text" id="chat-input" maxlength="255" class="flex-1 border-[2.5px] border-ink rounded-xl px-3.5 py-2.5 font-bold text-sm focus:outline-none focus:bg-paper" placeholder="Type guess or chat..." autocomplete="off">
                     <button type="submit" id="chat-send-btn" class="neo-btn bg-pop-yellow hover:bg-yellow-300 px-3.5 py-2 rounded-xl font-black text-sm shrink-0">Send</button>
                 </form>
             </div>
@@ -597,10 +633,21 @@
                 <div id="player-list-mobile" class="space-y-2 overflow-y-auto flex-1 no-scrollbar pb-1"></div>
             </div>
             <div id="view-chat-mobile" class="flex flex-1 flex-col overflow-hidden min-h-0">
-                <div id="chat-box-mobile" class="flex-1 overflow-y-auto p-3 space-y-2 flex flex-col-reverse chat-pattern no-scrollbar"></div>
+                <div class="relative flex-1 min-h-0 flex flex-col overflow-hidden">
+                    <div id="chat-box-mobile" class="flex-1 overflow-y-auto p-3 space-y-2 flex flex-col-reverse chat-pattern no-scrollbar"></div>
+                    <button type="button" id="chat-scroll-btn-mobile" onclick="scrollChatToBottom('mobile')" onmousedown="event.preventDefault()"
+                        class="hidden absolute bottom-2 left-1/2 -translate-x-1/2 z-10 neo-btn bg-pop-yellow hover:bg-yellow-300 text-ink px-2.5 py-1 rounded-full text-[10px] font-black items-center gap-1 shadow-sm whitespace-nowrap">
+                        <svg class="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14m0 0l-6-6m6 6l6-6"/></svg>
+                        <span>New messages</span>
+                    </button>
+                </div>
                 <div id="mobile-chat-form-wrap" class="p-2.5 border-t-2 border-ink bg-white shrink-0">
+                    <div id="chat-meta-mobile" class="hidden flex items-center justify-between gap-2 px-1 pb-1">
+                        <span id="chat-typing-mobile" class="text-[10px] font-bold text-gray-500 truncate"></span>
+                        <span id="chat-char-count-mobile" class="hidden font-mono text-[10px] font-bold text-gray-500 tabular-nums shrink-0">0/255</span>
+                    </div>
                     <form onsubmit="sendChatMobile(event)" class="flex items-center gap-1.5 sm:gap-2">
-                        <input type="text" id="chat-input-mobile" enterkeyhint="send" class="flex-1 min-w-0 border-[2.5px] border-ink rounded-xl px-3 py-2 font-bold outline-none text-base leading-tight" placeholder="Type guess or chat..." autocomplete="off">
+                        <input type="text" id="chat-input-mobile" maxlength="255" enterkeyhint="send" class="flex-1 min-w-0 border-[2.5px] border-ink rounded-xl px-3 py-2 font-bold outline-none text-base leading-tight" placeholder="Type guess or chat..." autocomplete="off">
                         <button type="submit" id="chat-send-btn-mobile" onmousedown="event.preventDefault()" class="neo-btn bg-pop-pink px-3.5 py-2 rounded-xl font-black text-xs shrink-0">Send</button>
                         <button type="button" id="chat-sfx-btn-mobile" onclick="toggleChatSfxUI()" onmousedown="event.preventDefault()" title="Toggle chat message sound" aria-label="Toggle chat message sound" class="{{ $initChatSfxMode === 'hidden' ? 'hidden' : 'inline-flex' }} neo-btn bg-white hover:bg-pop-yellow w-9 h-9 rounded-xl font-black items-center justify-center shrink-0"><x-icon :name="$initChatSfxMode === 'disabled' ? 'bell-off' : 'bell'" class="w-4 h-4 shrink-0" /></button>
                         <button type="button" id="kb-dismiss-btn" onclick="dismissMobileKeyboard()" title="Hide keyboard" aria-label="Hide keyboard" class="hidden neo-btn bg-paper hover:bg-pop-yellow w-9 h-9 rounded-xl font-black text-sm items-center justify-center shrink-0">&darr;</button>

@@ -30,12 +30,17 @@ class ChatController extends Controller
     public function store(StoreChatMessageRequest $request): JsonResponse
     {
         try {
-            $this->chatService->sendMessage(
+            $validated = $request->validated();
+            $messages = $this->chatService->sendMessage(
                 player: $this->currentPlayer($request),
-                rawMessage: $request->validated()['message'],
+                rawMessage: $validated['message'],
+                clientId: isset($validated['client_id']) ? (string) $validated['client_id'] : null,
             );
 
-            return $this->successResponse(['success' => true]);
+            return $this->successResponse([
+                'success' => true,
+                'messages' => $messages,
+            ]);
         } catch (RuntimeException $e) {
             return $this->errorResponse($e->getMessage(), $e->getCode() ?: 400);
         }
@@ -48,8 +53,15 @@ class ChatController extends Controller
             return $this->errorResponse('No emoji', 422);
         }
 
-        $this->chatService->sendReaction($this->currentPlayer($request), $emoji);
+        try {
+            $reaction = $this->chatService->sendReaction($this->currentPlayer($request), $emoji);
 
-        return $this->successResponse(['success' => true]);
+            return $this->successResponse([
+                'success' => true,
+                'reaction' => $reaction,
+            ]);
+        } catch (RuntimeException $e) {
+            return $this->errorResponse($e->getMessage(), $e->getCode() ?: 400);
+        }
     }
 }

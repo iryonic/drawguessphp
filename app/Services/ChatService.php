@@ -14,7 +14,12 @@ use RuntimeException;
 
 class ChatService
 {
-    public function sendMessage(Player $player, string $rawMessage): void
+    /**
+     * Send a chat or guess message and return the serialized created events.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function sendMessage(Player $player, string $rawMessage, ?string $clientId = null): array
     {
         $message = mb_substr(trim($rawMessage), 0, 255);
         if ($message === '') {
@@ -41,11 +46,11 @@ class ChatService
             && $currentWord !== ''
             && (! $round->end_time || ! $round->end_time->isPast());
 
+        $created = [];
+
         if ($isActiveDrawing) {
             if (strcasecmp($message, $currentWord) === 0) {
-                $this->handleCorrectGuess($player, $round);
-
-                return;
+                return $this->handleCorrectGuess($player, $round, $clientId);
             }
 
             $lowerMessage = strtolower($message);
@@ -68,7 +73,7 @@ class ChatService
                         ->exists();
 
                     if (! $recentHint) {
-                        Message::query()->create([
+                        $hintMessage = Message::query()->create([
                             'room_id' => $player->room_id,
                             'round_id' => $round->id,
                             'player_id' => $player->id,
@@ -76,6 +81,7 @@ class ChatService
                             'type' => MessageType::System,
                             'created_at' => now(),
                         ]);
+                        $created[] = $this->serializeMessage($hintMessage, $player);
                     }
                 }
             }
@@ -83,7 +89,7 @@ class ChatService
 
         $safeMessage = mb_substr(Setting::maskBlockedTerms($message), 0, 255);
 
-        Message::query()->create([
+        $chatMessage = Message::query()->create([
             'room_id' => $player->room_id,
             'round_id' => $round?->id,
             'player_id' => $player->id,
@@ -91,9 +97,18 @@ class ChatService
             'type' => MessageType::Chat,
             'created_at' => now(),
         ]);
+
+        $created[] = $this->serializeMessage($chatMessage, $player, $clientId);
+
+        return $created;
     }
 
-    public function sendReaction(Player $player, string $emoji): void
+    /**
+     * Record a reaction burst and return its serialized event payload.
+     *
+     * @return array<string, mixed>
+     */
+    public function sendReaction(Player $player, string $emoji): array
     {
         if (! Setting::getBool('reactions_enabled', true)) {
             throw new RuntimeException('Reactions are currently disabled', 403);
@@ -101,7 +116,7 @@ class ChatService
 
         $round = Round::query()->where('room_id', $player->room_id)->latest('id')->first();
 
-        Message::query()->create([
+        $reaction = Message::query()->create([
             'room_id' => $player->room_id,
             'round_id' => $round?->id,
             'player_id' => $player->id,
@@ -109,6 +124,8 @@ class ChatService
             'type' => MessageType::Reaction,
             'created_at' => now(),
         ]);
+
+        return $this->serializeMessage($reaction, $player);
     }
 
     /**
@@ -117,40 +134,61 @@ class ChatService
     public function fetchMessages(Player $player, int $lastId): array
     {
         return Message::query()
-            ->with('player:id,username')
+            ->with('player:id,username,avatar')
             ->where('room_id', $player->room_id)
             ->where('id', '>', $lastId)
             ->orderBy('id')
             ->get(['id', 'player_id', 'message', 'type', 'created_at'])
-            ->map(static function (Message $m): array {
-                $type = $m->type->value;
-                $isSystem = in_array($m->type, [MessageType::Guess, MessageType::System], true);
-
-                return [
-                    'id' => $m->id,
-                    'player_id' => $m->player_id,
-                    'username' => $m->player?->username ?? 'System',
-                    'message' => $m->type === MessageType::Guess
-                        ? 'guessed the word correctly!'
-                        : $m->message,
-                    'type' => $type,
-                    'is_system' => $isSystem,
-                    'created_at' => $m->created_at?->toDateTimeString(),
-                ];
-            })
+            ->map(fn (Message $message): array => $this->serializeMessage($message))
             ->all();
     }
 
-    private function handleCorrectGuess(Player $player, Round $round): void
+    /**
+     * Serialize a message record into the standardized real-time payload.
+     *
+     * @return array<string, mixed>
+     */
+    private function serializeMessage(Message $message, ?Player $knownPlayer = null, ?string $clientId = null): array
     {
-        DB::transaction(function () use ($player, $round): void {
+        $resolvedPlayer = $knownPlayer ?? $message->player;
+        $isSystem = in_array($message->type, [MessageType::Guess, MessageType::System], true);
+
+        $payload = [
+            'id' => $message->id,
+            'player_id' => $message->player_id,
+            'username' => $resolvedPlayer?->username ?? 'System',
+            'avatar' => $resolvedPlayer?->avatar,
+            'message' => $message->type === MessageType::Guess
+                ? 'guessed the word correctly!'
+                : $message->message,
+            'type' => $message->type->value,
+            'is_system' => $isSystem,
+            'created_at' => $message->created_at?->toDateTimeString(),
+            'timestamp_ms' => $message->created_at?->getTimestampMs(),
+        ];
+
+        if ($clientId !== null && $clientId !== '') {
+            $payload['client_id'] = $clientId;
+        }
+
+        return $payload;
+    }
+
+    /**
+     * Award guess points inside a round transaction and return any serialized guess announcement.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function handleCorrectGuess(Player $player, Round $round, ?string $clientId = null): array
+    {
+        $guessMessage = DB::transaction(function () use ($player, $round): ?Message {
             $lockedRound = Round::query()->whereKey($round->id)->lockForUpdate()->first();
             if (
                 ! $lockedRound
                 || $lockedRound->status !== RoundStatus::Drawing
                 || ($lockedRound->end_time && $lockedRound->end_time->isPast())
             ) {
-                return;
+                return null;
             }
 
             $alreadyGuessed = Message::query()
@@ -160,7 +198,7 @@ class ChatService
                 ->exists();
 
             if ($alreadyGuessed) {
-                return;
+                return null;
             }
 
             $rank = Message::query()
@@ -190,7 +228,7 @@ class ChatService
 
             Player::query()->whereKey($player->id)->increment('score', $score);
 
-            Message::query()->create([
+            return Message::query()->create([
                 'room_id' => $player->room_id,
                 'round_id' => $lockedRound->id,
                 'player_id' => $player->id,
@@ -199,5 +237,11 @@ class ChatService
                 'created_at' => now(),
             ]);
         });
+
+        if (! $guessMessage) {
+            return [];
+        }
+
+        return [$this->serializeMessage($guessMessage, $player, $clientId)];
     }
 }

@@ -16,6 +16,7 @@ class Stroke extends Model
         'points',
         'sequence_id',
         'is_start',
+        'op_id',
         'created_at',
     ];
 

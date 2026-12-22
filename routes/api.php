@@ -35,12 +35,6 @@ Route::middleware('throttle:api')->group(function (): void {
         Route::post('/game/kick', [GameStateController::class, 'kick']);
         Route::post('/game-state', [GameStateController::class, 'handle']);
 
-        Route::get('/draw/strokes', [DrawController::class, 'index']);
-        Route::post('/draw/strokes', [DrawController::class, 'store']);
-        Route::post('/draw/clear', [DrawController::class, 'clear']);
-        Route::post('/draw/undo', [DrawController::class, 'undo']);
-        Route::post('/draw/fill', [DrawController::class, 'fill']);
-
         Route::get('/chat/messages', [ChatController::class, 'index']);
         Route::post('/chat/messages', [ChatController::class, 'store']);
         Route::post('/chat/reactions', [ChatController::class, 'reaction']);
@@ -48,4 +42,14 @@ Route::middleware('throttle:api')->group(function (): void {
         Route::post('/voice/state', [VoiceController::class, 'updateState']);
         Route::post('/voice/sync', [VoiceController::class, 'sync']);
     });
+});
+
+// High-frequency real-time stroke transport avoids shared API throttling bottlenecks
+Route::middleware(['player.auth'])->group(function (): void {
+    Route::get('/draw/strokes', [DrawController::class, 'index']);
+    Route::post('/draw/rtc', [DrawController::class, 'rtcSignal'])->middleware('throttle:draw');
+    Route::post('/draw/strokes', [DrawController::class, 'store'])->middleware('throttle:draw');
+    Route::post('/draw/clear', [DrawController::class, 'clear'])->middleware('throttle:draw');
+    Route::post('/draw/undo', [DrawController::class, 'undo'])->middleware('throttle:draw');
+    Route::post('/draw/fill', [DrawController::class, 'fill'])->middleware('throttle:draw');
 });

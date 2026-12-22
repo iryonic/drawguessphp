@@ -131,6 +131,7 @@ async function confirmCreateRoom() {
     const roomName = document.getElementById('crs-room-name') ? document.getElementById('crs-room-name').value.trim() : '';
     const wordCategory = document.getElementById('crs-category') ? document.getElementById('crs-category').value : 'all';
     const customWords = document.getElementById('crs-custom-words') ? document.getElementById('crs-custom-words').value : '';
+    const allowMidgameJoin = document.getElementById('crs-allow-midgame') ? document.getElementById('crs-allow-midgame').value : '1';
 
     const btn = document.getElementById('confirm-create-btn');
     isLobbySubmitting = true;
@@ -148,6 +149,7 @@ async function confirmCreateRoom() {
         max_players: maxPlayers,
         word_difficulty: wordDifficulty,
         is_public: isPublic,
+        allow_midgame_join: allowMidgameJoin,
         room_name: roomName,
         word_category: wordCategory,
         custom_words: customWords
@@ -319,6 +321,13 @@ async function loadPublicRooms(manual = false) {
             const customTag = r.has_custom_words
                 ? '<span class="font-mono text-[9px] font-black px-1.5 py-0.5 rounded bg-pop-purple/60 border border-ink">CUSTOM</span>'
                 : '';
+            const statusTag = r.is_playing
+                ? `<span class="inline-flex items-center gap-1 font-mono text-[9px] font-black px-1.5 py-0.5 rounded bg-pop-green border border-ink"><span class="w-1.5 h-1.5 rounded-full bg-green-700 animate-pulse"></span>LIVE &middot; R${Number(r.current_round || 1)}/${Number(r.max_rounds || 1)}</span>`
+                : '<span class="font-mono text-[9px] font-black px-1.5 py-0.5 rounded bg-pop-blue/40 border border-ink">OPEN</span>';
+            const btnClass = r.is_playing
+                ? 'btn-pop bg-pop-green hover:bg-green-300 px-4 py-1.5 rounded-xl text-xs font-black uppercase tracking-wider shrink-0'
+                : 'btn-pop bg-pop-pink hover:bg-pink-300 px-4 py-1.5 rounded-xl text-xs font-black uppercase tracking-wider shrink-0';
+            const btnText = r.is_playing ? 'Join Game &rarr;' : 'Join &rarr;';
             return `
                 <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-xl border-2 border-ink bg-paper hover:bg-pop-yellow/15 transition-colors shadow-[2px_2px_0px_#1e1e1e]">
                     <div class="min-w-0 flex-1 space-y-1">
@@ -326,6 +335,7 @@ async function loadPublicRooms(manual = false) {
                             <span class="text-lg leading-none shrink-0">${escapeLobbyHtml(r.host_avatar || '🎨')}</span>
                             <span class="font-black text-sm text-ink truncate">${escapeLobbyHtml(r.room_name)}</span>
                             <span class="font-mono text-[10px] font-black px-1.5 py-0.5 rounded bg-white border border-ink">${escapeLobbyHtml(r.room_code)}</span>
+                            ${statusTag}
                             ${customTag}
                         </div>
                         <div class="flex items-center gap-2 flex-wrap text-[11px] font-bold text-ink/60">
@@ -337,8 +347,8 @@ async function loadPublicRooms(manual = false) {
                         </div>
                     </div>
                     <button type="button" onclick="joinPublicRoom('${escapeLobbyHtml(r.room_code)}')"
-                        class="btn-pop bg-pop-pink hover:bg-pink-300 px-4 py-1.5 rounded-xl text-xs font-black uppercase tracking-wider shrink-0">
-                        Join &rarr;
+                        class="${btnClass}">
+                        ${btnText}
                     </button>
                 </div>
             `;

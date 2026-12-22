@@ -103,6 +103,9 @@
                                             @if($round && $round->drawer_id === $p->id)
                                                 <span class="px-2 py-0.5 rounded bg-pop-purple/60 border border-ink text-[11px] font-bold">Drawer</span>
                                             @endif
+                                            @if($p->can_draw === false)
+                                                <span class="px-2 py-0.5 rounded bg-pop-blue/40 border border-ink text-[11px] font-bold">Guess-Only</span>
+                                            @endif
                                             <span class="px-2 py-0.5 rounded border text-[11px] font-mono {{ $isOnline ? 'bg-pop-green/50 border-ink text-ink' : 'bg-gray-100 border-gray-300 text-gray-500' }}">
                                                 {{ $isOnline ? 'Online' : 'Idle' }}
                                             </span>
@@ -274,6 +277,15 @@
 
                 <form method="POST" action="{{ route('admin.rooms.action', $room) }}">
                     @csrf
+                    <input type="hidden" name="action" value="toggle_midgame_join">
+                    <button type="submit" class="w-full studio-btn {{ $room->allow_midgame_join === false ? 'bg-pop-green hover:bg-green-300' : 'bg-pop-blue/60 hover:bg-pop-blue' }} py-2.5 px-4 text-xs font-bold flex items-center justify-center gap-1.5">
+                        <x-icon name="{{ $room->allow_midgame_join === false ? 'users' : 'lock' }}" class="w-3.5 h-3.5 shrink-0" />
+                        <span>{{ $room->allow_midgame_join === false ? 'Allow Mid-Game Join in Room' : 'Lock Room Against Late Joins' }}</span>
+                    </button>
+                </form>
+
+                <form method="POST" action="{{ route('admin.rooms.action', $room) }}">
+                    @csrf
                     <input type="hidden" name="action" value="toggle_voice">
                     <button type="submit" class="w-full studio-btn {{ $room->voice_enabled === false ? 'bg-pop-green hover:bg-green-300' : 'bg-pop-orange/60 hover:bg-pop-orange' }} py-2.5 px-4 text-xs font-bold flex items-center justify-center gap-1.5">
                         <x-icon name="mic" class="w-3.5 h-3.5 shrink-0" />
@@ -335,6 +347,13 @@
                         <select name="voice_enabled" class="studio-input w-full px-3 py-2 text-sm font-bold bg-white">
                             <option value="1" {{ $room->voice_enabled !== false ? 'selected' : '' }}>Allowed (Follows global admin setting)</option>
                             <option value="0" {{ $room->voice_enabled === false ? 'selected' : '' }}>Disabled for this room</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-gray-600 mb-1">Mid-Game Late Joining</label>
+                        <select name="allow_midgame_join" class="studio-input w-full px-3 py-2 text-sm font-bold bg-white">
+                            <option value="1" {{ $room->allow_midgame_join !== false ? 'selected' : '' }}>Open (Follows global admin rules)</option>
+                            <option value="0" {{ $room->allow_midgame_join === false ? 'selected' : '' }}>Locked once game starts</option>
                         </select>
                     </div>
                     <button type="submit" class="w-full studio-btn bg-ink text-white hover:bg-gray-800 py-2.5 text-xs font-bold">

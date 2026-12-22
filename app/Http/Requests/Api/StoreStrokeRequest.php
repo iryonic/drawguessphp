@@ -61,8 +61,8 @@ class StoreStrokeRequest extends ApiFormRequest
         $points = $this->decodedPoints() ?? [];
 
         return array_map(static fn (array $pt): array => [
-            'x' => max(0.0, min(1.0, (float) $pt['x'])),
-            'y' => max(0.0, min(1.0, (float) $pt['y'])),
+            'x' => round(max(0.0, min(1.0, (float) $pt['x'])), 4),
+            'y' => round(max(0.0, min(1.0, (float) $pt['y'])), 4),
         ], $points);
     }
 

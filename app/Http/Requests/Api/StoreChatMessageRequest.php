@@ -11,6 +11,7 @@ class StoreChatMessageRequest extends ApiFormRequest
     {
         return [
             'message' => ['required', 'string', 'max:255'],
+            'client_id' => ['nullable', 'string', 'max:64'],
         ];
     }
 

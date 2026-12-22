@@ -76,14 +76,17 @@ const ui = {
 
 const canvas = ui.canvas;
 const ctx = canvas ? canvas.getContext('2d') : null;
+const liveCanvas = getEl('game-canvas-live');
+const liveCtx = liveCanvas ? liveCanvas.getContext('2d') : null;
 
 // Throttling Logic
 let isTabActive = !document.hidden;
 document.addEventListener('visibilitychange', () => {
     isTabActive = !document.hidden;
     if (isTabActive && typeof syncState === 'function') {
+        cachedCanvasRect = null;
         syncState();
-        syncDraw();
+        syncDraw(true);
         syncChat();
     }
 });
@@ -103,6 +106,7 @@ const tabBtns = {
 // Game State Object
 let processedMsgIds = new Set();
 let seenStrokeIds = new Set();
+let seenOpKeys = new Set();
 let unreadChatCount = 0;
 const INITIAL_BRUSH_COLOR = (window.GAME_CONFIG && window.GAME_CONFIG.defaultColor) ? window.GAME_CONFIG.defaultColor : '#000000';
 const INITIAL_BRUSH_SIZE = (window.GAME_CONFIG && window.GAME_CONFIG.defaultBrushSize) ? Number(window.GAME_CONFIG.defaultBrushSize) : 5;
@@ -171,11 +175,22 @@ let pointsBuffer = [];
 let outboundDrawQueue = [];
 let isFlushingDrawQueue = false;
 let drawRetryTimer = null;
+let penFlushTimer = null;
+let drawPollTimer = null;
 let isSyncingDraw = false;
 let pendingSyncDraw = false;
 let hasSyncedCurrentRoundStrokes = false;
+let endedDrawSynced = false;
 let lastTouchTimestamp = 0;
+let activePointerId = null;
+let cachedCanvasRect = null;
 let lastPos = { x: 0, y: 0 };
+let liveSmoothState = null;
+let liveRtStreamBuffer = [];
+let liveRtRafScheduled = false;
+let liveStrokeCounter = 0;
+let currentLiveStrokeId = 0;
+let lastRealtimeStrokeAt = 0;
 let strokeHistory = [];
 let lastSendTime = 0;
 let timerInterval = null;
@@ -186,10 +201,38 @@ let initialChatPromise = null;
 
 // Geometric Shape & Shortcut Constants
 const SHAPE_TOOL_PREFIX = { line: 'LINE', rect: 'RECT', circle: 'CIRC' };
+const MIN_NORM_POINT_DIST_SQ = 0.0000010; // ~0.8px on 800px canvas for high stroke fidelity
+const DRAW_FLUSH_MS = 85;
+const DRAW_FLUSH_POINTS = 14;
 let shapeStartPos = null;
 let shapeCurrentPos = null;
-let shapeBaseSnapshot = null;
+let shapeBaseCanvas = null;
 let lastGalleryPayload = [];
+
+function clearLiveCanvas() {
+    if (!liveCtx || !liveCanvas) return;
+    liveCtx.save();
+    liveCtx.setTransform(1, 0, 0, 1, 0, 0);
+    liveCtx.clearRect(0, 0, liveCanvas.width, liveCanvas.height);
+    liveCtx.restore();
+}
+
+function roundCoord(v) {
+    return Math.round(v * 10000) / 10000;
+}
+
+function isSpecialBatch(batch) {
+    if (!batch || typeof batch.color !== 'string') return true;
+    return batch.color === 'CLEAR'
+        || batch.color === 'UNDO'
+        || batch.color.startsWith('FILL:')
+        || Boolean(parseShapeColor(batch.color));
+}
+
+function refreshCanvasRect() {
+    cachedCanvasRect = canvas ? canvas.getBoundingClientRect() : null;
+    return cachedCanvasRect;
+}
 
 function parseShapeColor(colorStr) {
     if (typeof colorStr !== 'string') return null;
@@ -229,7 +272,39 @@ function replayStrokeListToCanvas(targetCanvas, list, compositeWhite = false) {
         effective.push(batch);
     });
 
+    // Merge contiguous pen batches visually while preserving special ops
+    const renderList = [];
     effective.forEach(batch => {
+        if (typeof batch.color === 'string' && batch.color.startsWith('FILL:')) {
+            renderList.push(batch);
+            return;
+        }
+        const prev = renderList[renderList.length - 1];
+        if (
+            prev
+            && !isSpecialBatch(prev)
+            && !isSpecialBatch(batch)
+            && !batch.is_start
+            && prev.color === batch.color
+            && Number(prev.size) === Number(batch.size)
+            && Array.isArray(batch.points)
+            && batch.points.length > 0
+        ) {
+            const lastPrevPt = prev.points[prev.points.length - 1];
+            const firstNewPt = batch.points[0];
+            const extraPts = (lastPrevPt && firstNewPt && lastPrevPt.x === firstNewPt.x && lastPrevPt.y === firstNewPt.y)
+                ? batch.points.slice(1)
+                : batch.points;
+            prev.points = prev.points.concat(extraPts);
+        } else {
+            renderList.push({
+                ...batch,
+                points: Array.isArray(batch.points) ? [...batch.points] : [],
+            });
+        }
+    });
+
+    renderList.forEach(batch => {
         if (typeof batch.color === 'string' && batch.color.startsWith('FILL:')) {
             const fillColor = batch.color.slice(5);
             const pt = Array.isArray(batch.points) && batch.points[0] ? batch.points[0] : null;
@@ -248,6 +323,7 @@ function replayStrokeListToCanvas(targetCanvas, list, compositeWhite = false) {
 }
 
 function clearCanvasPixels() {
+    clearLiveCanvas();
     if (!ctx || !canvas) return;
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -284,18 +360,45 @@ function resizeCanvas() {
 
     const targetW = Math.round(w * dpr);
     const targetH = Math.round(h * dpr);
-    if (canvas.width === targetW && canvas.height === targetH) return;
+    if (canvas.width === targetW && canvas.height === targetH) {
+        if (liveCanvas && (liveCanvas.width !== targetW || liveCanvas.height !== targetH)) {
+            liveCanvas.width = targetW;
+            liveCanvas.height = targetH;
+            if (liveCtx) {
+                liveCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                liveCtx.imageSmoothingEnabled = true;
+                liveCtx.imageSmoothingQuality = 'high';
+            }
+        }
+        refreshCanvasRect();
+        return;
+    }
 
     canvas.width = targetW;
     canvas.height = targetH;
     canvas.style.width = w + 'px';
     canvas.style.height = h + 'px';
 
+    if (liveCanvas) {
+        liveCanvas.width = targetW;
+        liveCanvas.height = targetH;
+        liveCanvas.style.width = w + 'px';
+        liveCanvas.style.height = h + 'px';
+        if (liveCtx) {
+            liveCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            liveCtx.imageSmoothingEnabled = true;
+            liveCtx.imageSmoothingQuality = 'high';
+        }
+    }
+
     if (ctx) {
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
     }
+
+    shapeBaseCanvas = null;
+    refreshCanvasRect();
 
     if (strokeHistory.length > 0) {
         replayStrokeHistory();
@@ -355,9 +458,13 @@ function dismissMobileKeyboard() {
 }
 
 window.addEventListener('resize', () => {
+    cachedCanvasRect = null;
     resizeCanvas();
     updateMobileKeyboardState();
 });
+window.addEventListener('scroll', () => {
+    cachedCanvasRect = null;
+}, { passive: true });
 window.addEventListener('orientationchange', () => {
     mobileBaselineHeight = 0;
     setTimeout(updateMobileKeyboardState, 300);
@@ -393,54 +500,106 @@ if (canvas) {
         ro.observe(wrapperEl);
     }
     
-    // Bind Drawing Events (guard against touch->mouse synthesis and off-canvas releases)
-    canvas.addEventListener('mousedown', (e) => {
-        if (Date.now() - lastTouchTimestamp < 600) return;
-        startDraw(e);
-    });
-    canvas.addEventListener('mousemove', (e) => {
-        if (Date.now() - lastTouchTimestamp < 600) return;
-        draw(e);
-    });
-    window.addEventListener('mousemove', (e) => {
-        if (!painting || e.target === canvas || Date.now() - lastTouchTimestamp < 600) return;
-        draw(e);
-    });
-    canvas.addEventListener('mouseup', () => {
-        if (Date.now() - lastTouchTimestamp < 600) return;
-        endDraw();
-    });
-    window.addEventListener('mouseup', () => {
-        if (painting) endDraw();
-    });
+    // Bind Drawing Events: unified low-latency Pointer Events with coalesced high-Hz capture
+    if (window.PointerEvent) {
+        canvas.addEventListener('pointerdown', (e) => {
+            if (e.pointerType === 'mouse' && e.button !== 0) return;
+            if (painting && activePointerId !== null && e.pointerId !== activePointerId) return;
+
+            if (document.activeElement && document.activeElement.id === 'chat-input-mobile') {
+                document.activeElement.blur();
+            }
+
+            if (gameState.myTurn) e.preventDefault();
+            activePointerId = e.pointerId;
+            refreshCanvasRect();
+            try { canvas.setPointerCapture(e.pointerId); } catch (err) { }
+            startDraw(e);
+        }, { passive: false });
+
+        canvas.addEventListener('pointermove', (e) => {
+            if (!painting || !gameState.myTurn) return;
+            if (activePointerId !== null && e.pointerId !== activePointerId) return;
+
+            e.preventDefault();
+            const samples = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : null;
+            if (samples && samples.length > 1) {
+                for (let i = 0; i < samples.length; i++) {
+                    draw(samples[i], false);
+                }
+                schedulePenFlush();
+            } else {
+                draw(e, true);
+            }
+        }, { passive: false });
+
+        const handlePointerFinish = (e) => {
+            if (activePointerId !== null && e.pointerId !== activePointerId) return;
+            activePointerId = null;
+            try {
+                if (canvas.hasPointerCapture && canvas.hasPointerCapture(e.pointerId)) {
+                    canvas.releasePointerCapture(e.pointerId);
+                }
+            } catch (err) { }
+            endDraw();
+        };
+
+        canvas.addEventListener('pointerup', handlePointerFinish);
+        canvas.addEventListener('pointercancel', handlePointerFinish);
+        canvas.addEventListener('lostpointercapture', handlePointerFinish);
+    } else {
+        canvas.addEventListener('mousedown', (e) => {
+            if (Date.now() - lastTouchTimestamp < 600) return;
+            refreshCanvasRect();
+            startDraw(e);
+        });
+        canvas.addEventListener('mousemove', (e) => {
+            if (Date.now() - lastTouchTimestamp < 600) return;
+            draw(e, true);
+        });
+        window.addEventListener('mousemove', (e) => {
+            if (!painting || e.target === canvas || Date.now() - lastTouchTimestamp < 600) return;
+            draw(e, true);
+        });
+        canvas.addEventListener('mouseup', () => {
+            if (Date.now() - lastTouchTimestamp < 600) return;
+            endDraw();
+        });
+        window.addEventListener('mouseup', () => {
+            if (painting) endDraw();
+        });
+
+        canvas.addEventListener('touchstart', (e) => {
+            lastTouchTimestamp = Date.now();
+            if (document.activeElement && document.activeElement.id === 'chat-input-mobile') {
+                document.activeElement.blur();
+            }
+            if (gameState.myTurn) e.preventDefault();
+            refreshCanvasRect();
+            const touch = e.touches[0];
+            if (touch) startDraw({ clientX: touch.clientX, clientY: touch.clientY });
+        }, { passive: false });
+
+        canvas.addEventListener('touchmove', (e) => {
+            lastTouchTimestamp = Date.now();
+            if (gameState.myTurn) e.preventDefault();
+            const touch = e.touches[0];
+            if (touch) draw({ clientX: touch.clientX, clientY: touch.clientY }, true);
+        }, { passive: false });
+
+        canvas.addEventListener('touchend', () => {
+            lastTouchTimestamp = Date.now();
+            endDraw();
+        });
+        canvas.addEventListener('touchcancel', () => {
+            lastTouchTimestamp = Date.now();
+            endDraw();
+        });
+    }
+
     window.addEventListener('blur', () => {
+        activePointerId = null;
         if (painting) endDraw();
-    });
-
-    canvas.addEventListener('touchstart', (e) => {
-        lastTouchTimestamp = Date.now();
-        if (document.activeElement && document.activeElement.id === 'chat-input-mobile') {
-            document.activeElement.blur();
-        }
-        if (gameState.myTurn) e.preventDefault();
-        const touch = e.touches[0];
-        if (touch) startDraw({ clientX: touch.clientX, clientY: touch.clientY });
-    }, { passive: false });
-
-    canvas.addEventListener('touchmove', (e) => {
-        lastTouchTimestamp = Date.now();
-        if (gameState.myTurn) e.preventDefault();
-        const touch = e.touches[0];
-        if (touch) draw({ clientX: touch.clientX, clientY: touch.clientY });
-    }, { passive: false });
-
-    canvas.addEventListener('touchend', () => {
-        lastTouchTimestamp = Date.now();
-        endDraw();
-    });
-    canvas.addEventListener('touchcancel', () => {
-        lastTouchTimestamp = Date.now();
-        endDraw();
     });
 }
 
@@ -456,23 +615,59 @@ if (window.innerWidth < MOBILE_BREAKPOINT) {
     setTimeout(() => { if (typeof switchTab === 'function') window.switchTab('chat'); }, 100);
 }
 
+let lastRenderedTimerSec = null;
+let lastRenderedTimerStatus = '';
+
+function getAuthoritativeSecondsRemaining() {
+    const serverNowMs = Date.now() + serverClockOffsetMs;
+    const deadlineMs = gameState.endTimestampMs > 0
+        ? gameState.endTimestampMs
+        : (gameState.endTime > 0 ? gameState.endTime * 1000 : 0);
+    return deadlineMs > 0 ? Math.max(0, Math.ceil((deadlineMs - serverNowMs) / 1000)) : 0;
+}
+
+function syncChoosingCountdownUI(left, isDrawerOverride = null) {
+    if (!ui.overlaySubtitle) return;
+    const role = (isDrawerOverride === null ? Boolean(gameState.isDrawer) : Boolean(isDrawerOverride))
+        ? 'drawer'
+        : 'guesser';
+    const promptText = role === 'drawer' ? 'Choose a word' : 'Picking a secret word';
+    const urgent = left > 0 && left <= 3;
+    const badgeClasses = `ml-1 inline-block px-2 py-0.5 rounded border border-ink font-mono text-sm font-black tabular-nums transition-colors ${urgent ? 'bg-pop-red text-white' : 'bg-pop-yellow text-ink'}`;
+
+    const existingSpan = ui.overlaySubtitle.querySelector('[data-choosing-countdown]');
+    if (existingSpan && existingSpan.dataset.choosingRole === role) {
+        const nextText = `${left}s`;
+        if (existingSpan.textContent !== nextText) {
+            existingSpan.textContent = nextText;
+        }
+        existingSpan.className = badgeClasses;
+    } else {
+        ui.overlaySubtitle.innerHTML = `${promptText} <span data-choosing-countdown data-choosing-role="${role}" class="${badgeClasses}">${left}s</span>`;
+    }
+    ui.overlaySubtitle.classList.remove('hidden');
+}
+
 function updateLocalTimer() {
     // If not in a state with a timer, clear timer visual
     const statesWithTimer = ['drawing', 'choosing', 'countdown', 'ended', 'game_over'];
     if (!statesWithTimer.includes(gameState.status)) {
+        lastRenderedTimerSec = null;
+        lastRenderedTimerStatus = gameState.status || '';
         if (ui.timer) ui.timer.innerText = "--";
         if (ui.timerProgress) ui.timerProgress.style.strokeDashoffset = 0;
         return;
     }
 
-    const serverNowMs = Date.now() + serverClockOffsetMs;
-    const now = serverNowMs / 1000;
-    const deadlineSec = gameState.endTimestampMs > 0 ? (gameState.endTimestampMs / 1000) : gameState.endTime;
-    let left = deadlineSec > 0 ? Math.max(0, Math.ceil(deadlineSec - now)) : 0;
+    const left = getAuthoritativeSecondsRemaining();
+    const secChanged = (left !== lastRenderedTimerSec || gameState.status !== lastRenderedTimerStatus);
+    lastRenderedTimerSec = left;
+    lastRenderedTimerStatus = gameState.status;
+
     const timings = gameState.timings || {};
     const warnSec = timings.countdown_warning_seconds !== undefined ? Number(timings.countdown_warning_seconds) : 10;
 
-    if (ui.timer) {
+    if (ui.timer && secChanged) {
         ui.timer.innerText = left;
         if (warnSec > 0 && left <= warnSec && left > 0 && gameState.status === 'drawing') {
             ui.timer.classList.add('text-red-600');
@@ -484,16 +679,15 @@ function updateLocalTimer() {
         }
     }
 
-    if (gameState.status === 'choosing' && gameState.isDrawer && ui.overlaySubtitle) {
-        const countdownSpan = ui.overlaySubtitle.querySelector('[data-choosing-countdown]');
-        if (countdownSpan) countdownSpan.textContent = left + 's';
+    if (gameState.status === 'choosing' && secChanged) {
+        syncChoosingCountdownUI(left);
     }
 
-    if (gameState.status === 'finished' || gameState.status === 'game_over') {
+    if ((gameState.status === 'finished' || gameState.status === 'game_over') && secChanged) {
         updateResultsCountdownUI();
     }
 
-    if (ui.timerProgress) {
+    if (ui.timerProgress && secChanged) {
         let total = gameState.totalTime || 60;
         if (gameState.status === 'choosing') total = Math.max(5, Number(timings.choosing_duration || 15));
         if (gameState.status === 'countdown') total = Math.max(1, Number(timings.countdown_duration || 3));
@@ -509,86 +703,56 @@ function updateLocalTimer() {
 }
 
 function getNormalizedPos(evt) {
-    const rect = canvas.getBoundingClientRect();
+    const rect = cachedCanvasRect || refreshCanvasRect();
     if (!rect || rect.width <= 0 || rect.height <= 0) {
         return { x: 0.5, y: 0.5 };
     }
     const nx = (evt.clientX - rect.left) / rect.width;
     const ny = (evt.clientY - rect.top) / rect.height;
     return {
-        x: Math.max(0, Math.min(1, Number.isFinite(nx) ? nx : 0.5)),
-        y: Math.max(0, Math.min(1, Number.isFinite(ny) ? ny : 0.5))
+        x: roundCoord(Math.max(0, Math.min(1, Number.isFinite(nx) ? nx : 0.5))),
+        y: roundCoord(Math.max(0, Math.min(1, Number.isFinite(ny) ? ny : 0.5)))
     };
 }
 
-function startDraw(e) {
-    if (!gameState.myTurn) return;
-
-    const pos = getNormalizedPos(e);
-
-    // Fill tool: run bucket fill on click, don't start a paint stroke
-    if (gameState.tool === 'fill') {
-        fillAction(pos.x, pos.y);
-        return;
-    }
-
-    // Geometric shape tools (line / rect / circle)
-    if (SHAPE_TOOL_PREFIX[gameState.tool]) {
-        painting = true;
-        shapeStartPos = pos;
-        shapeCurrentPos = pos;
-        try {
-            shapeBaseSnapshot = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        } catch (err) {
-            shapeBaseSnapshot = null;
-        }
-        return;
-    }
-
-    painting = true;
-    lastPos = pos;
-    pointsBuffer = [lastPos];
-    isFirstBatchOfStroke = true;
-    lastSendTime = Date.now();
-    drawDot(lastPos.x, lastPos.y, gameState.color, gameState.size);
+function captureShapeBaseSnapshot() {
+    if (!canvas || canvas.width <= 0 || canvas.height <= 0) return null;
+    const off = document.createElement('canvas');
+    off.width = canvas.width;
+    off.height = canvas.height;
+    const offCtx = off.getContext('2d');
+    if (!offCtx) return null;
+    offCtx.drawImage(canvas, 0, 0);
+    return off;
 }
 
-function drawDot(nx, ny, color, size) {
-    const dpr = window.devicePixelRatio || 1;
-    const w = canvas.width / dpr;
-    const h = canvas.height / dpr;
-    const x = nx * w;
-    const y = ny * h;
-    ctx.beginPath();
-    ctx.arc(x, y, getScaledWidth(size, w) / 2, 0, Math.PI * 2);
-    ctx.fillStyle = color;
-    ctx.fill();
+function restoreShapeBaseSnapshot() {
+    if (!ctx || !canvas) return false;
+    if (!shapeBaseCanvas) return false;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(shapeBaseCanvas, 0, 0);
+    ctx.restore();
+    return true;
 }
 
-function drawLine(nx1, ny1, nx2, ny2, color, size) {
-    const dpr = window.devicePixelRatio || 1;
-    const w = canvas.width / dpr;
-    const h = canvas.height / dpr;
-    const x1 = nx1 * w;
-    const y1 = ny1 * h;
-    const x2 = nx2 * w;
-    const y2 = ny2 * h;
-
-    ctx.lineWidth = getScaledWidth(size, w);
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.strokeStyle = color;
-
-    ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.lineTo(x2, y2);
-    ctx.stroke();
+function drawDot(nx, ny, color, size, targetCtx = ctx, targetCanvas = canvas) {
+    if (!targetCtx || !targetCanvas) return;
+    const dpr = (targetCanvas === canvas || targetCanvas === liveCanvas) ? (window.devicePixelRatio || 1) : 1;
+    const w = targetCanvas.width / dpr;
+    const h = targetCanvas.height / dpr;
+    if (w <= 0 || h <= 0) return;
+    targetCtx.beginPath();
+    targetCtx.arc(nx * w, ny * h, getScaledWidth(size, w) / 2, 0, Math.PI * 2);
+    targetCtx.fillStyle = color;
+    targetCtx.fill();
 }
 
 function drawShapeOnContext(targetCtx, targetCanvas, kind, color, size, points) {
     if (!targetCtx || !targetCanvas || !Array.isArray(points) || points.length < 2) return;
 
-    const dpr = targetCanvas === canvas ? (window.devicePixelRatio || 1) : 1;
+    const dpr = (targetCanvas === canvas || targetCanvas === liveCanvas) ? (window.devicePixelRatio || 1) : 1;
     const w = targetCanvas.width / dpr;
     const h = targetCanvas.height / dpr;
     const x1 = points[0].x * w;
@@ -624,6 +788,72 @@ function drawShapeOnContext(targetCtx, targetCanvas, kind, color, size, points) 
     targetCtx.restore();
 }
 
+function advanceSplinePoint(targetCtx, targetCanvas, state, pt, color, size) {
+    if (!pt || !targetCtx || !targetCanvas) return state;
+    if (!state || state.count === 0) {
+        return { prevPt: pt, prevMid: pt, count: 1, color, size };
+    }
+
+    const dpr = (targetCanvas === canvas || targetCanvas === liveCanvas) ? (window.devicePixelRatio || 1) : 1;
+    const w = targetCanvas.width / dpr;
+    const h = targetCanvas.height / dpr;
+    if (w <= 0 || h <= 0) return state;
+
+    targetCtx.lineWidth = getScaledWidth(size, w);
+    targetCtx.lineCap = 'round';
+    targetCtx.lineJoin = 'round';
+    targetCtx.strokeStyle = color;
+
+    if (state.count === 1) {
+        const mid1 = {
+            x: (state.prevPt.x + pt.x) * 0.5,
+            y: (state.prevPt.y + pt.y) * 0.5,
+        };
+        targetCtx.beginPath();
+        targetCtx.moveTo(state.prevPt.x * w, state.prevPt.y * h);
+        targetCtx.lineTo(mid1.x * w, mid1.y * h);
+        targetCtx.stroke();
+        return { prevPt: pt, prevMid: mid1, count: 2, color, size };
+    }
+
+    const nextMid = {
+        x: (state.prevPt.x + pt.x) * 0.5,
+        y: (state.prevPt.y + pt.y) * 0.5,
+    };
+    targetCtx.beginPath();
+    targetCtx.moveTo(state.prevMid.x * w, state.prevMid.y * h);
+    targetCtx.quadraticCurveTo(state.prevPt.x * w, state.prevPt.y * h, nextMid.x * w, nextMid.y * h);
+    targetCtx.stroke();
+    return { prevPt: pt, prevMid: nextMid, count: state.count + 1, color, size };
+}
+
+function finishSpline(targetCtx, targetCanvas, state, fallbackColor, fallbackSize) {
+    if (!state || state.count === 0 || !targetCtx || !targetCanvas) return;
+    const color = state.color || fallbackColor;
+    const size = state.size || fallbackSize;
+    const dpr = (targetCanvas === canvas || targetCanvas === liveCanvas) ? (window.devicePixelRatio || 1) : 1;
+    const w = targetCanvas.width / dpr;
+    const h = targetCanvas.height / dpr;
+    if (w <= 0 || h <= 0) return;
+
+    if (state.count === 1) {
+        targetCtx.beginPath();
+        targetCtx.arc(state.prevPt.x * w, state.prevPt.y * h, getScaledWidth(size, w) / 2, 0, Math.PI * 2);
+        targetCtx.fillStyle = color;
+        targetCtx.fill();
+        return;
+    }
+
+    targetCtx.lineWidth = getScaledWidth(size, w);
+    targetCtx.lineCap = 'round';
+    targetCtx.lineJoin = 'round';
+    targetCtx.strokeStyle = color;
+    targetCtx.beginPath();
+    targetCtx.moveTo(state.prevMid.x * w, state.prevMid.y * h);
+    targetCtx.lineTo(state.prevPt.x * w, state.prevPt.y * h);
+    targetCtx.stroke();
+}
+
 function drawStrokeBatchOnContext(targetCtx, targetCanvas, s) {
     if (!targetCtx || !targetCanvas || !s || !s.points || s.points.length === 0) return;
 
@@ -633,103 +863,161 @@ function drawStrokeBatchOnContext(targetCtx, targetCanvas, s) {
         return;
     }
 
-    targetCtx.beginPath();
-    targetCtx.lineCap = 'round';
-    targetCtx.lineJoin = 'round';
-    targetCtx.strokeStyle = s.color;
-    targetCtx.fillStyle = s.color;
-
-    const dpr = targetCanvas === canvas ? (window.devicePixelRatio || 1) : 1;
-    const w = targetCanvas.width / dpr;
-    const h = targetCanvas.height / dpr;
-    const scaledSize = getScaledWidth(s.size, w);
     const points = s.points;
-
-    if (points.length === 1) {
-        targetCtx.arc(points[0].x * w, points[0].y * h, scaledSize / 2, 0, Math.PI * 2);
-        targetCtx.fill();
-    } else {
-        targetCtx.lineWidth = scaledSize;
-        if (points.length > 2) {
-            targetCtx.moveTo(points[0].x * w, points[0].y * h);
-            for (let i = 1; i < points.length - 2; i++) {
-                const xc = (points[i].x + points[i + 1].x) / 2;
-                const yc = (points[i].y + points[i + 1].y) / 2;
-                targetCtx.quadraticCurveTo(points[i].x * w, points[i].y * h, xc * w, yc * h);
-            }
-            targetCtx.quadraticCurveTo(
-                points[points.length - 2].x * w,
-                points[points.length - 2].y * h,
-                points[points.length - 1].x * w,
-                points[points.length - 1].y * h
-            );
-        } else {
-            targetCtx.moveTo(points[0].x * w, points[0].y * h);
-            for (let i = 1; i < points.length; i++) {
-                targetCtx.lineTo(points[i].x * w, points[i].y * h);
-            }
-        }
-        targetCtx.stroke();
+    let state = null;
+    for (let i = 0; i < points.length; i++) {
+        state = advanceSplinePoint(targetCtx, targetCanvas, state, points[i], s.color, s.size);
     }
+    finishSpline(targetCtx, targetCanvas, state, s.color, s.size);
 }
 
 function drawStrokeBatch(s) {
     drawStrokeBatchOnContext(ctx, canvas, s);
 }
 
-function draw(e) {
+function queueLiveRtPoint(pt, isStart, isEnd) {
+    if (!pt || !gameState.roundId) return;
+    liveRtStreamBuffer.push({ pt, start: Boolean(isStart), end: Boolean(isEnd) });
+    if (isEnd) {
+        flushLiveRtStream();
+        return;
+    }
+    if (!liveRtRafScheduled) {
+        liveRtRafScheduled = true;
+        requestAnimationFrame(() => {
+            liveRtRafScheduled = false;
+            flushLiveRtStream();
+        });
+    }
+}
+
+function flushLiveRtStream() {
+    if (liveRtStreamBuffer.length === 0 || !gameState.roundId) return;
+    const batch = liveRtStreamBuffer.splice(0, liveRtStreamBuffer.length);
+    const pts = [];
+    let hasStart = false;
+    let hasEnd = false;
+    batch.forEach(item => {
+        if (item.start) hasStart = true;
+        if (item.end) hasEnd = true;
+        if (item.pt) pts.push(item.pt);
+    });
+    if (pts.length === 0) return;
+
+    if (window.rtCanvasMesh) {
+        window.rtCanvasMesh.broadcast({
+            t: 'live',
+            r: Number(gameState.roundId),
+            s: currentLiveStrokeId,
+            c: gameState.color,
+            z: Number(gameState.size),
+            p: pts,
+            start: hasStart,
+            end: hasEnd,
+        });
+    }
+}
+
+function schedulePenFlush() {
+    if (!painting || !gameState.myTurn || gameState.status !== 'drawing') return;
+    if (pointsBuffer.length < 2) return;
+
+    const now = Date.now();
+    if (pointsBuffer.length >= DRAW_FLUSH_POINTS || (!isFlushingDrawQueue && (now - lastSendTime >= DRAW_FLUSH_MS))) {
+        if (penFlushTimer) {
+            clearTimeout(penFlushTimer);
+            penFlushTimer = null;
+        }
+        flushPenBuffer(false);
+        lastSendTime = now;
+        return;
+    }
+
+    if (!penFlushTimer) {
+        penFlushTimer = setTimeout(() => {
+            penFlushTimer = null;
+            if (painting && gameState.myTurn && pointsBuffer.length >= 2) {
+                flushPenBuffer(false);
+                lastSendTime = Date.now();
+            }
+        }, DRAW_FLUSH_MS);
+    }
+}
+
+function startDraw(e) {
+    if (!gameState.myTurn) return;
+
+    const pos = getNormalizedPos(e);
+
+    // Fill tool: run bucket fill on click, don't start a paint stroke
+    if (gameState.tool === 'fill') {
+        fillAction(pos.x, pos.y);
+        return;
+    }
+
+    // Geometric shape tools (line / rect / circle)
+    if (SHAPE_TOOL_PREFIX[gameState.tool]) {
+        painting = true;
+        shapeStartPos = pos;
+        shapeCurrentPos = pos;
+        shapeBaseCanvas = captureShapeBaseSnapshot();
+        return;
+    }
+
+    painting = true;
+    lastPos = pos;
+    currentLiveStrokeId = ++liveStrokeCounter;
+    liveSmoothState = advanceSplinePoint(ctx, canvas, null, pos, gameState.color, gameState.size);
+    pointsBuffer = [lastPos];
+    isFirstBatchOfStroke = true;
+    lastSendTime = Date.now();
+    drawDot(lastPos.x, lastPos.y, gameState.color, gameState.size);
+    queueLiveRtPoint(pos, true, false);
+}
+
+function draw(e, autoFlush = true) {
     if (!painting || !gameState.myTurn) return;
     const pos = getNormalizedPos(e);
 
     if (SHAPE_TOOL_PREFIX[gameState.tool] && shapeStartPos) {
         shapeCurrentPos = pos;
-        if (shapeBaseSnapshot) {
-            ctx.putImageData(shapeBaseSnapshot, 0, 0);
-        } else {
+        if (!restoreShapeBaseSnapshot()) {
             replayStrokeHistory();
         }
         drawShapeOnContext(ctx, canvas, SHAPE_TOOL_PREFIX[gameState.tool], gameState.color, gameState.size, [shapeStartPos, shapeCurrentPos]);
         return;
     }
 
-    // Advanced Local Smoothing (Live Interpolation)
-    const dpr = window.devicePixelRatio || 1;
-    const factorW = canvas.width / dpr;
-    const factorH = canvas.height / dpr;
+    const dx = pos.x - lastPos.x;
+    const dy = pos.y - lastPos.y;
+    if ((dx * dx + dy * dy) < MIN_NORM_POINT_DIST_SQ) {
+        return;
+    }
 
-    ctx.lineWidth = getScaledWidth(gameState.size, factorW);
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.strokeStyle = gameState.color;
-
-    // Drawing locally for instant feedback
-    ctx.beginPath();
-    ctx.moveTo(lastPos.x * factorW, lastPos.y * factorH);
-    ctx.lineTo(pos.x * factorW, pos.y * factorH);
-    ctx.stroke();
-
+    liveSmoothState = advanceSplinePoint(ctx, canvas, liveSmoothState, pos, gameState.color, gameState.size);
     lastPos = pos;
     pointsBuffer.push(pos);
+    queueLiveRtPoint(pos, false, false);
 
-    // Flush stream promptly over strict FIFO outbox so guessers receive every segment in order
-    const now = Date.now();
-    if (pointsBuffer.length >= 12 || (now - lastSendTime >= 110)) {
-        flushPenBuffer(false);
-        lastSendTime = now;
+    if (autoFlush) {
+        schedulePenFlush();
     }
 }
 
 function endDraw() {
     if (!painting) return;
     painting = false;
+    activePointerId = null;
+    if (penFlushTimer) {
+        clearTimeout(penFlushTimer);
+        penFlushTimer = null;
+    }
 
     const shapeKind = SHAPE_TOOL_PREFIX[gameState.tool];
     if (shapeKind && shapeStartPos) {
         const endPt = shapeCurrentPos || shapeStartPos;
-        if (shapeBaseSnapshot) {
-            ctx.putImageData(shapeBaseSnapshot, 0, 0);
-            shapeBaseSnapshot = null;
-        }
+        restoreShapeBaseSnapshot();
+        shapeBaseCanvas = null;
         const shapeColor = `${shapeKind}:${gameState.color}`;
         const pts = [shapeStartPos, endPt];
         shapeStartPos = null;
@@ -755,12 +1043,73 @@ function endDraw() {
         return;
     }
 
+    if (liveSmoothState) {
+        finishSpline(ctx, canvas, liveSmoothState, gameState.color, gameState.size);
+        liveSmoothState = null;
+    }
+    queueLiveRtPoint(lastPos, false, true);
+
     flushPenBuffer(true);
 }
 
 function enqueueDrawOp(endpoint, payload, targetRoundId) {
     if (!targetRoundId || targetRoundId <= 0) return;
     const opId = `${targetRoundId}_${++strokeSeq}_${Math.random().toString(36).slice(2, 8)}`;
+
+    if (window.rtCanvasMesh) {
+        let parsedPts = [];
+        try {
+            parsedPts = payload.points ? JSON.parse(payload.points) : [];
+        } catch (err) {
+            parsedPts = [];
+        }
+        if (endpoint === 'api/draw/strokes') {
+            window.rtCanvasMesh.broadcast({
+                t: 'op',
+                r: Number(targetRoundId),
+                op_id: opId,
+                stroke: {
+                    id: null,
+                    op_id: opId,
+                    color: payload.color,
+                    size: Number(payload.size),
+                    points: parsedPts,
+                    seq: Number(payload.seq || 0),
+                    is_start: String(payload.is_start) === 'true'
+                }
+            });
+        } else if (endpoint === 'api/draw/clear') {
+            window.rtCanvasMesh.broadcast({
+                t: 'op',
+                r: Number(targetRoundId),
+                op_id: opId,
+                stroke: { id: null, op_id: opId, color: 'CLEAR', size: 0, points: [], seq: 999999, is_start: false }
+            });
+        } else if (endpoint === 'api/draw/undo') {
+            window.rtCanvasMesh.broadcast({
+                t: 'op',
+                r: Number(targetRoundId),
+                op_id: opId,
+                stroke: { id: null, op_id: opId, color: 'UNDO', size: 0, points: [], seq: 888888, is_start: false }
+            });
+        } else if (endpoint === 'api/draw/fill') {
+            window.rtCanvasMesh.broadcast({
+                t: 'op',
+                r: Number(targetRoundId),
+                op_id: opId,
+                stroke: {
+                    id: null,
+                    op_id: opId,
+                    color: 'FILL:' + payload.color,
+                    size: 0,
+                    points: [{ x: Number(payload.x), y: Number(payload.y) }],
+                    seq: 0,
+                    is_start: true
+                }
+            });
+        }
+    }
+
     outboundDrawQueue.push({
         endpoint,
         payload,
@@ -837,6 +1186,19 @@ async function flushOutboundDrawQueue() {
         }
     } finally {
         isFlushingDrawQueue = false;
+    }
+
+    // Pipeline newly accumulated points immediately once previous HTTP POST settles
+    if (
+        outboundDrawQueue.length === 0
+        && !drawRetryTimer
+        && painting
+        && gameState.myTurn
+        && gameState.status === 'drawing'
+        && pointsBuffer.length >= 2
+    ) {
+        flushPenBuffer(false);
+        lastSendTime = Date.now();
     }
 }
 
@@ -956,18 +1318,29 @@ async function syncState() {
         const incomingRoundId = (data.round && data.round.id) ? parseInt(data.round.id) : 0;
         if (incomingRoundId !== gameState.roundId) {
             painting = false;
+            activePointerId = null;
+            liveSmoothState = null;
+            liveRtStreamBuffer = [];
             pointsBuffer = [];
             outboundDrawQueue = [];
             isFirstBatchOfStroke = true;
             shapeStartPos = null;
             shapeCurrentPos = null;
-            shapeBaseSnapshot = null;
+            shapeBaseCanvas = null;
+            clearGuesserStreamState();
+            if (penFlushTimer) {
+                clearTimeout(penFlushTimer);
+                penFlushTimer = null;
+            }
             if (drawRetryTimer) {
                 clearTimeout(drawRetryTimer);
                 drawRetryTimer = null;
             }
             seenStrokeIds.clear();
+            seenOpKeys.clear();
             hasSyncedCurrentRoundStrokes = false;
+            endedDrawSynced = false;
+            lastRealtimeStrokeAt = 0;
 
             if (incomingRoundId > 0) {
                 gameState.lastStrokeId = 0;
@@ -983,7 +1356,15 @@ async function syncState() {
         }
 
         const oldStatus = gameState.status;
-        gameState.status = (data.round && data.round.status) ? data.round.status : 'lobby';
+        const nextStatus = (data.round && data.round.status) ? data.round.status : 'lobby';
+        if (oldStatus === 'drawing' && nextStatus !== 'drawing' && gameState.myTurn && painting) {
+            endDraw();
+        }
+        gameState.status = nextStatus;
+
+        if (oldStatus !== 'drawing' && gameState.status === 'drawing') {
+            endedDrawSynced = false;
+        }
 
         if (oldStatus === 'choosing' && gameState.status !== 'choosing') {
             if (ui.wordSelect) ui.wordSelect.innerHTML = '';
@@ -991,8 +1372,8 @@ async function syncState() {
 
         if (oldStatus === 'drawing' && gameState.status === 'ended') {
             try { sfx.play('ding'); } catch (e) { }
-            if (gameState.myTurn) flushPenBuffer(true);
-            setTimeout(() => syncDraw(true), 40);
+            endedDrawSynced = false;
+            setTimeout(() => syncDraw(true), 25);
         }
 
         if (data.room && data.room.current_round && ui.roundText) ui.roundText.textContent = data.room.current_round;
@@ -1054,6 +1435,9 @@ async function syncState() {
         const amHost = Boolean((meObj && meObj.is_host) || (data.room && String(data.room.host_id) === String(data.me)));
         updatePlayers(data.players, data.round.drawer_id, amHost);
         if (window.voiceChat) window.voiceChat.syncFromGameState(data);
+        if (window.rtCanvasMesh) {
+            window.rtCanvasMesh.syncPeers(data.me, data.room?.room_code, data.players, data.features?.voice_ice_servers);
+        }
 
         const hostSkipBtn = getEl('host-skip-btn');
         if (hostSkipBtn) {
@@ -1128,13 +1512,10 @@ async function syncState() {
         } else if (gameState.status === 'choosing') {
             if (ui.overlay) ui.overlay.classList.remove('hidden');
             if (ui.startBtn) ui.startBtn.classList.add('hidden');
+            const left = getAuthoritativeSecondsRemaining();
             if (isMe) {
                 if (ui.overlayTitle) ui.overlayTitle.textContent = "IT'S YOUR TURN!";
-                if (ui.overlaySubtitle) {
-                    const left = Math.max(0, Math.ceil(gameState.endTime - Date.now() / 1000));
-                    ui.overlaySubtitle.innerHTML = `Choose a word <span data-choosing-countdown class="ml-1 inline-block px-2 py-0.5 rounded bg-pop-yellow border border-ink font-mono text-sm font-black text-ink tabular-nums">${left}s</span>`;
-                    ui.overlaySubtitle.classList.remove('hidden');
-                }
+                syncChoosingCountdownUI(left, true);
                 if (ui.wordSelect) {
                     ui.wordSelect.classList.remove('hidden');
                     const options = data.round.options || data.words || [];
@@ -1152,10 +1533,7 @@ async function syncState() {
                 const drawer = data.players.find(p => p.id == data.round.drawer_id);
                 const drawerName = drawer ? drawer.username.toUpperCase() : "DRAWER";
                 if (ui.overlayTitle) ui.overlayTitle.textContent = `${drawerName} IS CHOOSING`;
-                if (ui.overlaySubtitle) {
-                    ui.overlaySubtitle.textContent = "Picking a secret word...";
-                    ui.overlaySubtitle.classList.remove('hidden');
-                }
+                syncChoosingCountdownUI(left, false);
                 if (ui.wordSelect) ui.wordSelect.classList.add('hidden');
             }
         } else if (gameState.status === 'countdown') {
@@ -1176,12 +1554,16 @@ async function syncState() {
                     ui.wordLen.classList.add('hidden');
                 }
             }
-            ctx.clearRect(0, 0, canvas.width, canvas.height); 
+            clearCanvasPixels();
 
         } else if (gameState.status === 'drawing') {
             if (ui.overlay) ui.overlay.classList.add('hidden');
             if (ui.wordDisplay) ui.wordDisplay.textContent = data.round.word || "";
-            if (gameState.myTurn) syncDraw(true);
+            if (gameState.myTurn) {
+                if (!hasSyncedCurrentRoundStrokes) syncDraw(true);
+            } else if (oldStatus !== 'drawing' || (!drawPollTimer && !isSyncingDraw)) {
+                syncDraw(true);
+            }
             if (ui.wordLen) {
                 if (data.round.word_len > 0) {
                     ui.wordLen.textContent = data.round.word_len;
@@ -1214,7 +1596,8 @@ async function syncState() {
                 returnToLobby();
             }
         }
-        
+
+        updateLocalTimer();
         handleFetchResult(true);
     } catch (e) {
         console.error("SyncState Error:", e);
@@ -1578,6 +1961,7 @@ function updatePlayers(players, drawerId, amHost = false) {
                         ${isMe ? '<span class="shrink-0 text-[9px] font-black bg-pop-blue border border-ink px-1.5 rounded">YOU</span>' : ''}
                         ${isHost ? '<span class="shrink-0 text-[9px] font-black bg-ink text-white px-1.5 rounded">HOST</span>' : ''}
                         ${isDrawer ? '<span class="shrink-0 text-[9px] font-black bg-pop-yellow border border-ink px-1.5 rounded">DRAW</span>' : ''}
+                        ${p.can_draw === false ? '<span class="shrink-0 text-[9px] font-black bg-paper border border-ink/50 text-ink/70 px-1.5 rounded">GUESS</span>' : ''}
                     </div>
                     <div class="flex items-center gap-2">
                         <div class="h-1.5 flex-1 bg-gray-100 rounded-full overflow-hidden border border-ink/20">
@@ -1627,60 +2011,643 @@ async function startGame() {
     }
 }
 
-// Queue for incoming strokes (smoother rendering)
+// Queue for incoming strokes & instant zero-lag spline rendering + P2P DataChannel Mesh
 let strokeQueue = [];
+let guesserCommitSpline = null;
+let guesserCommitTailTimer = null;
+let liveOverlayStrokeId = 0;
+let liveOverlaySpline = null;
 
-// Start render loop
+function clearGuesserStreamState() {
+    if (guesserCommitTailTimer) {
+        clearTimeout(guesserCommitTailTimer);
+        guesserCommitTailTimer = null;
+    }
+    guesserCommitSpline = null;
+    liveOverlayStrokeId = 0;
+    liveOverlaySpline = null;
+    clearLiveCanvas();
+}
+
+function finalizeGuesserSpline() {
+    if (guesserCommitTailTimer) {
+        clearTimeout(guesserCommitTailTimer);
+        guesserCommitTailTimer = null;
+    }
+    if (guesserCommitSpline) {
+        finishSpline(ctx, canvas, guesserCommitSpline);
+        guesserCommitSpline = null;
+    }
+}
+
+let chatPollTimer = null;
+let isSyncingChat = false;
+let pendingSyncChat = false;
+let lastRealtimeChatAt = 0;
+let chatClientSeq = 0;
+let lastTypingBroadcastAt = 0;
+let isLocallyTyping = false;
+let typingPruneTimer = null;
+const activeTypers = new Map();
+const chatScrolledUnread = { desktop: 0, mobile: 0 };
+
+function updateChatLiveBadge(online = true) {
+    const dot = document.getElementById('chat-live-dot');
+    const label = document.getElementById('chat-live-label');
+    if (!dot || !label) return;
+
+    const p2pOpen = Boolean(window.rtCanvasMesh && window.rtCanvasMesh.hasOpenPeer());
+    const recentRt = (Date.now() - lastRealtimeChatAt) < 15000;
+
+    if (!online) {
+        dot.className = 'w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse';
+        label.textContent = 'Sync';
+        return;
+    }
+
+    if (p2pOpen) {
+        dot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-500';
+        label.textContent = 'P2P';
+    } else if (recentRt) {
+        dot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-500';
+        label.textContent = 'Fast';
+    } else {
+        dot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-500';
+        label.textContent = 'Live';
+    }
+}
+
+function renderTypingIndicators() {
+    const now = Date.now();
+    for (const [pid, info] of activeTypers.entries()) {
+        if (!info || info.expiresAt <= now) {
+            activeTypers.delete(pid);
+        }
+    }
+
+    const names = Array.from(activeTypers.values()).map(i => i.username).filter(Boolean);
+    let text = '';
+    if (names.length === 1) {
+        text = `${names[0]} is typing...`;
+    } else if (names.length === 2) {
+        text = `${names[0]} and ${names[1]} are typing...`;
+    } else if (names.length > 2) {
+        text = `${names.length} players are typing...`;
+    }
+
+    const desktopEl = document.getElementById('chat-typing-desktop');
+    if (desktopEl) desktopEl.textContent = text;
+
+    const mobileEl = document.getElementById('chat-typing-mobile');
+    if (mobileEl) mobileEl.textContent = text;
+
+    const mobileMeta = document.getElementById('chat-meta-mobile');
+    const mobileCount = document.getElementById('chat-char-count-mobile');
+    if (mobileMeta) {
+        const countVisible = Boolean(mobileCount && !mobileCount.classList.contains('hidden'));
+        mobileMeta.classList.toggle('hidden', !text && !countVisible);
+    }
+}
+
+function clearTypingIndicator(playerId) {
+    if (!playerId) return;
+    const key = String(playerId);
+    if (activeTypers.delete(key)) {
+        renderTypingIndicators();
+    }
+}
+
+function handleRemoteTypingPacket(msg) {
+    const pid = Number(msg.p || 0);
+    const myId = Number(player.id || player.player_id || 0);
+    if (!pid || (myId && pid === myId)) return;
+
+    if (
+        Number(gameState.drawerId || 0) === pid
+        && (gameState.status === 'drawing' || gameState.status === 'countdown')
+    ) {
+        return;
+    }
+
+    const key = String(pid);
+    if (msg.active) {
+        activeTypers.set(key, {
+            username: String(msg.u || 'Player').slice(0, 24),
+            expiresAt: Date.now() + 2800,
+        });
+        if (!typingPruneTimer) {
+            typingPruneTimer = setInterval(() => {
+                renderTypingIndicators();
+                if (activeTypers.size === 0 && typingPruneTimer) {
+                    clearInterval(typingPruneTimer);
+                    typingPruneTimer = null;
+                }
+            }, 600);
+        }
+    } else {
+        activeTypers.delete(key);
+    }
+    renderTypingIndicators();
+}
+
+function broadcastTypingState(active) {
+    if (
+        gameState.isDrawer
+        && (gameState.status === 'drawing' || gameState.status === 'countdown')
+    ) {
+        return;
+    }
+
+    const myId = Number(player.id || player.player_id || 0);
+    if (!myId || !window.rtCanvasMesh) return;
+
+    const now = Date.now();
+    if (active) {
+        if (isLocallyTyping && (now - lastTypingBroadcastAt) < 1300) return;
+        isLocallyTyping = true;
+        lastTypingBroadcastAt = now;
+    } else {
+        if (!isLocallyTyping) return;
+        isLocallyTyping = false;
+        lastTypingBroadcastAt = 0;
+    }
+
+    const rc = String((window.rtCanvasMesh && window.rtCanvasMesh.roomCode) || player.room_code || '').trim().toUpperCase();
+    window.rtCanvasMesh.broadcast({
+        t: 'typing',
+        rc,
+        p: myId,
+        u: String(player.username || 'Player').slice(0, 24),
+        active: Boolean(active),
+    });
+}
+
+function handleLiveRtPacket(msg) {
+    if (!msg || typeof msg !== 'object') return;
+
+    const activeRoomCode = String((window.rtCanvasMesh && window.rtCanvasMesh.roomCode) || player.room_code || '').trim().toUpperCase();
+    const packetRoomCode = String(msg.rc || '').trim().toUpperCase();
+    if (packetRoomCode && activeRoomCode && packetRoomCode !== activeRoomCode) return;
+
+    if (msg.t === 'chat' && Array.isArray(msg.messages)) {
+        lastRealtimeChatAt = Date.now();
+        updateChatLiveBadge(true);
+        const canAudioPing = hasLoadedInitialChat;
+        let playedPing = false;
+        msg.messages.forEach(item => {
+            if (!item) return;
+            clearTypingIndicator(item.player_id);
+            if (handleIncomingMessage(item, canAudioPing, !playedPing)) {
+                playedPing = true;
+            }
+        });
+        updatePersist();
+        return;
+    }
+
+    if (msg.t === 'reaction' && msg.reaction) {
+        lastRealtimeChatAt = Date.now();
+        updateChatLiveBadge(true);
+        handleIncomingMessage(msg.reaction, true, false);
+        return;
+    }
+
+    if (msg.t === 'typing') {
+        handleRemoteTypingPacket(msg);
+        return;
+    }
+
+    if (Number(msg.r) !== Number(gameState.roundId)) return;
+    if (gameState.myTurn) return;
+
+    lastRealtimeStrokeAt = Date.now();
+
+    if (msg.t === 'live' && liveCtx && liveCanvas) {
+        const pts = Array.isArray(msg.p) ? msg.p : [];
+        if (pts.length === 0) return;
+
+        const sid = Number(msg.s || 0);
+        if (msg.start || sid !== liveOverlayStrokeId) {
+            liveOverlayStrokeId = sid;
+            liveOverlaySpline = null;
+        }
+        for (let i = 0; i < pts.length; i++) {
+            if (!liveOverlaySpline) {
+                drawDot(pts[i].x, pts[i].y, msg.c, msg.z, liveCtx, liveCanvas);
+            }
+            liveOverlaySpline = advanceSplinePoint(liveCtx, liveCanvas, liveOverlaySpline, pts[i], msg.c, msg.z);
+        }
+        if (msg.end && liveOverlaySpline) {
+            finishSpline(liveCtx, liveCanvas, liveOverlaySpline, msg.c, msg.z);
+            liveOverlaySpline = null;
+        }
+        return;
+    }
+
+    if (msg.t === 'op' && msg.stroke) {
+        const s = msg.stroke;
+        const opKey = s.op_id ? String(s.op_id) : '';
+        if (opKey && seenOpKeys.has(opKey)) return;
+        if (opKey) seenOpKeys.add(opKey);
+        strokeQueue.push(s);
+    }
+}
+
+class CanvasRealtimeMesh {
+    constructor() {
+        this.myId = null;
+        this.roomCode = '';
+        this.channel = null;
+        this.peers = new Map();
+        this.iceServers = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
+        this.outbound = [];
+        this.signalTimer = null;
+        this.signalInFlight = false;
+        this.lastPeerKey = '';
+    }
+
+    initChannel(roomCode) {
+        const code = String(roomCode || '').trim().toUpperCase();
+        if (!code || this.roomCode === code) return;
+        this.roomCode = code;
+
+        if (this.channel) {
+            try { this.channel.close(); } catch (e) { }
+            this.channel = null;
+        }
+
+        if (typeof BroadcastChannel !== 'undefined') {
+            try {
+                this.channel = new BroadcastChannel(`dg_canvas_${code}`);
+                this.channel.onmessage = (ev) => {
+                    if (ev && ev.data) handleLiveRtPacket(ev.data);
+                };
+            } catch (e) {
+                this.channel = null;
+            }
+        }
+    }
+
+    hasOpenPeer() {
+        for (const peer of this.peers.values()) {
+            if (peer.dc && peer.dc.readyState === 'open') return true;
+        }
+        return false;
+    }
+
+    broadcast(msg) {
+        if (!msg) return;
+        if (this.channel) {
+            try { this.channel.postMessage(msg); } catch (e) { }
+        }
+        if (this.peers.size === 0) return;
+        let encoded = null;
+        for (const peer of this.peers.values()) {
+            if (!peer.dc || peer.dc.readyState !== 'open') continue;
+            if (peer.dc.bufferedAmount > 262144) continue;
+            if (encoded === null) encoded = JSON.stringify(msg);
+            try { peer.dc.send(encoded); } catch (e) { }
+        }
+    }
+
+    syncPeers(myId, roomCode, players, iceServers) {
+        if (roomCode) this.initChannel(roomCode);
+        if (Array.isArray(iceServers) && iceServers.length > 0) {
+            this.iceServers = iceServers;
+        }
+        this.myId = Number(myId) || this.myId;
+        if (typeof RTCPeerConnection === 'undefined' || !this.myId || !Array.isArray(players)) return;
+
+        const remoteIds = players
+            .map(p => Number(p.id))
+            .filter(pid => pid > 0 && pid !== this.myId)
+            .sort((a, b) => a - b);
+
+        const activeSet = new Set(remoteIds);
+        for (const pid of this.peers.keys()) {
+            if (!activeSet.has(pid)) this.closePeer(pid);
+        }
+
+        const peerKey = remoteIds.join(',');
+        remoteIds.forEach(pid => {
+            if (!this.peers.has(pid)) {
+                this.ensurePeer(pid, this.myId < pid);
+            }
+        });
+
+        const allOpen = remoteIds.length > 0 && remoteIds.every(pid => this.peers.get(pid)?.dc?.readyState === 'open');
+        if (remoteIds.length === 0 || (allOpen && this.outbound.length === 0)) {
+            this.stopSignaling();
+        } else if (peerKey !== this.lastPeerKey || !this.signalTimer) {
+            this.startSignaling();
+        }
+        this.lastPeerKey = peerKey;
+    }
+
+    ensurePeer(peerId, isInitiator) {
+        if (this.peers.has(peerId)) return this.peers.get(peerId);
+        let pc;
+        try {
+            pc = new RTCPeerConnection({ iceServers: this.iceServers });
+        } catch (e) {
+            return null;
+        }
+
+        const peer = { id: peerId, pc, dc: null, queuedIce: [] };
+        this.peers.set(peerId, peer);
+
+        const wireChannel = (dc) => {
+            peer.dc = dc;
+            dc.onmessage = (ev) => {
+                if (!ev || typeof ev.data !== 'string') return;
+                try { handleLiveRtPacket(JSON.parse(ev.data)); } catch (e) { }
+            };
+        };
+
+        if (isInitiator) {
+            try {
+                const dc = pc.createDataChannel('draw', { ordered: true });
+                wireChannel(dc);
+            } catch (e) { }
+        } else {
+            pc.ondatachannel = (ev) => {
+                if (ev && ev.channel) wireChannel(ev.channel);
+            };
+        }
+
+        pc.onicecandidate = (ev) => {
+            if (ev.candidate) {
+                this.outbound.push({
+                    target_id: peerId,
+                    type: 'ice',
+                    payload: JSON.stringify(ev.candidate),
+                });
+            }
+        };
+
+        pc.onconnectionstatechange = () => {
+            if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+                this.closePeer(peerId);
+            }
+        };
+
+        if (isInitiator) {
+            pc.createOffer()
+                .then(offer => pc.setLocalDescription(offer))
+                .then(() => {
+                    this.outbound.push({
+                        target_id: peerId,
+                        type: 'offer',
+                        payload: JSON.stringify(pc.localDescription),
+                    });
+                    this.pollSignaling();
+                })
+                .catch(() => { });
+        }
+
+        return peer;
+    }
+
+    closePeer(peerId) {
+        const peer = this.peers.get(peerId);
+        if (!peer) return;
+        this.peers.delete(peerId);
+        try { if (peer.dc) peer.dc.close(); } catch (e) { }
+        try { if (peer.pc) peer.pc.close(); } catch (e) { }
+    }
+
+    startSignaling() {
+        if (this.signalTimer) return;
+        this.pollSignaling();
+        this.signalTimer = setInterval(() => this.pollSignaling(), 750);
+    }
+
+    stopSignaling() {
+        if (this.signalTimer) {
+            clearInterval(this.signalTimer);
+            this.signalTimer = null;
+        }
+    }
+
+    async pollSignaling() {
+        if (this.signalInFlight || !this.myId || this.peers.size === 0) return;
+
+        const allOpen = Array.from(this.peers.values()).every(p => p.dc && p.dc.readyState === 'open');
+        if (allOpen && this.outbound.length === 0) {
+            this.stopSignaling();
+            return;
+        }
+
+        this.signalInFlight = true;
+        const batch = this.outbound.splice(0, 20);
+        try {
+            const response = await fetch(`${APP_ROOT}api/draw/rtc`, {
+                method: 'POST',
+                headers: apiHeaders({ 'Content-Type': 'application/json' }),
+                body: JSON.stringify({ outbound: batch })
+            });
+            if (!response.ok) return;
+            const res = await response.json();
+            const signals = (res && res.data && Array.isArray(res.data.signals)) ? res.data.signals : [];
+            for (const sig of signals) {
+                await this.handleSignal(sig);
+            }
+        } catch (e) {
+            if (batch.length > 0) {
+                this.outbound.unshift(...batch.slice(0, 10));
+            }
+        } finally {
+            this.signalInFlight = false;
+        }
+    }
+
+    async handleSignal(sig) {
+        if (!sig || !sig.sender_id || !sig.type) return;
+        const sid = Number(sig.sender_id);
+        let payload = null;
+        if (sig.payload) {
+            try { payload = JSON.parse(sig.payload); } catch (e) { return; }
+        }
+        if (!payload) return;
+
+        try {
+            if (sig.type === 'offer') {
+                const peer = this.ensurePeer(sid, false);
+                if (!peer) return;
+                await peer.pc.setRemoteDescription(new RTCSessionDescription(payload));
+                for (const c of peer.queuedIce) {
+                    await peer.pc.addIceCandidate(new RTCIceCandidate(c));
+                }
+                peer.queuedIce = [];
+                const answer = await peer.pc.createAnswer();
+                await peer.pc.setLocalDescription(answer);
+                this.outbound.push({
+                    target_id: sid,
+                    type: 'answer',
+                    payload: JSON.stringify(peer.pc.localDescription),
+                });
+                this.pollSignaling();
+            } else if (sig.type === 'answer') {
+                const peer = this.peers.get(sid);
+                if (!peer || peer.pc.signalingState !== 'have-local-offer') return;
+                await peer.pc.setRemoteDescription(new RTCSessionDescription(payload));
+                for (const c of peer.queuedIce) {
+                    await peer.pc.addIceCandidate(new RTCIceCandidate(c));
+                }
+                peer.queuedIce = [];
+            } else if (sig.type === 'ice') {
+                const peer = this.peers.get(sid) || this.ensurePeer(sid, false);
+                if (!peer) return;
+                if (peer.pc.remoteDescription && peer.pc.remoteDescription.type) {
+                    await peer.pc.addIceCandidate(new RTCIceCandidate(payload));
+                } else {
+                    peer.queuedIce.push(payload);
+                }
+            }
+        } catch (e) { }
+    }
+
+    destroy() {
+        this.stopSignaling();
+        for (const pid of Array.from(this.peers.keys())) {
+            this.closePeer(pid);
+        }
+        if (this.channel) {
+            try { this.channel.close(); } catch (e) { }
+            this.channel = null;
+        }
+    }
+}
+
+window.rtCanvasMesh = new CanvasRealtimeMesh();
+
+function commitStrokeBatchImmediate(s) {
+    if (!s) return;
+
+    if (s.color === 'CLEAR') {
+        clearGuesserStreamState();
+        clearCanvasPixels();
+        strokeHistory = [];
+        return;
+    }
+
+    if (s.color === 'UNDO') {
+        clearGuesserStreamState();
+        if (strokeHistory.length > 0) {
+            let popped;
+            do {
+                popped = strokeHistory.pop();
+            } while (strokeHistory.length > 0 && popped && !popped.is_start);
+        }
+        replayStrokeHistory();
+        return;
+    }
+
+    if (typeof s.color === 'string' && s.color.startsWith('FILL:')) {
+        clearGuesserStreamState();
+        const fillColor = s.color.slice(5);
+        const pt = Array.isArray(s.points) && s.points[0] ? s.points[0] : null;
+        if (pt) {
+            floodFillCanvas(pt.x, pt.y, fillColor);
+            strokeHistory.push({ ...s, is_start: true });
+        }
+        return;
+    }
+
+    const shapeInfo = parseShapeColor(s.color);
+    if (shapeInfo) {
+        finalizeGuesserSpline();
+        clearLiveCanvas();
+        liveOverlaySpline = null;
+        drawShapeOnContext(ctx, canvas, shapeInfo.kind, shapeInfo.color, s.size, s.points);
+        strokeHistory.push(s);
+        return;
+    }
+
+    const pts = Array.isArray(s.points) ? s.points : [];
+    if (pts.length === 0) return;
+
+    clearLiveCanvas();
+    liveOverlaySpline = null;
+
+    if (s.is_start) {
+        finalizeGuesserSpline();
+        for (let i = 0; i < pts.length; i++) {
+            if (i === 0) drawDot(pts[0].x, pts[0].y, s.color, s.size);
+            guesserCommitSpline = advanceSplinePoint(ctx, canvas, guesserCommitSpline, pts[i], s.color, s.size);
+        }
+    } else {
+        const canContinue = Boolean(
+            guesserCommitSpline
+            && guesserCommitSpline.color === s.color
+            && Number(guesserCommitSpline.size) === Number(s.size)
+        );
+        const startIdx = (canContinue && guesserCommitSpline.prevPt && Math.abs(pts[0].x - guesserCommitSpline.prevPt.x) < 0.002 && Math.abs(pts[0].y - guesserCommitSpline.prevPt.y) < 0.002)
+            ? 1
+            : 0;
+        if (!canContinue) {
+            finalizeGuesserSpline();
+        }
+        for (let i = startIdx; i < pts.length; i++) {
+            if (!guesserCommitSpline) drawDot(pts[i].x, pts[i].y, s.color, s.size);
+            guesserCommitSpline = advanceSplinePoint(ctx, canvas, guesserCommitSpline, pts[i], s.color, s.size);
+        }
+    }
+
+    if (guesserCommitTailTimer) clearTimeout(guesserCommitTailTimer);
+    guesserCommitTailTimer = setTimeout(() => finalizeGuesserSpline(), 120);
+
+    strokeHistory.push(s);
+}
+
+// Start render loop (zero artificial holdback — renders queued ops at display refresh speed)
 requestAnimationFrame(renderLoop);
 
 function renderLoop() {
     if (strokeQueue.length > 0) {
-        const start = performance.now();
-        // Process queue with 10ms frame budget to prevent freeze
+        const startTime = performance.now();
         while (strokeQueue.length > 0) {
-            if (performance.now() - start > 10) break; // Yield to next frame
-
+            if ((performance.now() - startTime) > 12) break;
             const s = strokeQueue.shift();
-
-            if (s.color === 'CLEAR') {
-                ctx.clearRect(0, 0, canvas.width, canvas.height);
-                strokeHistory = [];
-                continue;
-            }
-
-            if (s.color === 'UNDO') {
-                if (strokeHistory.length > 0) {
-                    let popped;
-                    do {
-                        popped = strokeHistory.pop();
-                    } while (strokeHistory.length > 0 && popped && !popped.is_start);
-                }
-                replayStrokeHistory();
-                continue;
-            }
-
-            if (typeof s.color === 'string' && s.color.startsWith('FILL:')) {
-                const fillColor = s.color.slice(5);
-                const pt = Array.isArray(s.points) && s.points[0] ? s.points[0] : null;
-                if (pt) {
-                    floodFillCanvas(pt.x, pt.y, fillColor);
-                    strokeHistory.push({ ...s, is_start: true });
-                }
-                continue;
-            }
-
-            // Normal Stroke
-            drawStrokeBatch(s);
-            strokeHistory.push(s);
+            commitStrokeBatchImmediate(s);
         }
     }
     requestAnimationFrame(renderLoop);
 }
 
-async function syncDraw(forceImmediate = false) {
-    if (gameState.myTurn && gameState.status === 'drawing' && hasSyncedCurrentRoundStrokes && strokeHistory.length > 0) return;
+function scheduleDrawPoll(delayMs) {
+    if (drawPollTimer) {
+        clearTimeout(drawPollTimer);
+        drawPollTimer = null;
+    }
+    const safeDelay = Math.max(40, Number(delayMs) || 110);
+    drawPollTimer = setTimeout(() => {
+        drawPollTimer = null;
+        if (canPoll('draw')) {
+            syncDraw(false);
+        } else {
+            scheduleDrawPoll(250);
+        }
+    }, safeDelay);
+}
 
-    if (!['drawing', 'ended'].includes(gameState.status) || !gameState.roundId) return;
+async function syncDraw(forceImmediate = false) {
+    if (forceImmediate && drawPollTimer) {
+        clearTimeout(drawPollTimer);
+        drawPollTimer = null;
+    }
+
+    if (gameState.myTurn && gameState.status === 'drawing' && hasSyncedCurrentRoundStrokes && strokeHistory.length > 0) {
+        return;
+    }
+
+    if (!['drawing', 'ended'].includes(gameState.status) || !gameState.roundId) {
+        return;
+    }
+
+    if (gameState.status === 'ended' && endedDrawSynced && !forceImmediate) {
+        return;
+    }
 
     if (isSyncingDraw) {
         if (forceImmediate) pendingSyncDraw = true;
@@ -1688,6 +2655,7 @@ async function syncDraw(forceImmediate = false) {
     }
     isSyncingDraw = true;
     const requestedRoundId = gameState.roundId;
+    let receivedCount = 0;
 
     try {
         const response = await fetch(`${APP_ROOT}api/draw/strokes?last_id=${gameState.lastStrokeId}&round_id=${requestedRoundId}`, {
@@ -1707,13 +2675,24 @@ async function syncDraw(forceImmediate = false) {
         if (res.data && Array.isArray(res.data.strokes)) {
             hasSyncedCurrentRoundStrokes = true;
             const incoming = [...res.data.strokes].sort((a, b) => a.id - b.id);
+            receivedCount = incoming.length;
             incoming.forEach(s => {
                 if (s.id > gameState.lastStrokeId) gameState.lastStrokeId = s.id;
                 if (seenStrokeIds.has(s.id)) return;
                 seenStrokeIds.add(s.id);
+                const opKey = s.op_id ? String(s.op_id) : '';
+                if (opKey && seenOpKeys.has(opKey)) return;
+                if (opKey) seenOpKeys.add(opKey);
                 strokeQueue.push(s);
             });
             if (incoming.length > 0) updatePersist();
+            if (gameState.status === 'ended') {
+                finalizeGuesserSpline();
+                clearLiveCanvas();
+                if (receivedCount === 0) {
+                    endedDrawSynced = true;
+                }
+            }
         }
     } catch (e) {
         handleFetchResult(false);
@@ -1721,16 +2700,138 @@ async function syncDraw(forceImmediate = false) {
         isSyncingDraw = false;
         if (pendingSyncDraw) {
             pendingSyncDraw = false;
-            syncDraw(false);
+            syncDraw(true);
+        } else if (gameState.status === 'drawing' && !gameState.myTurn) {
+            const p2pHealthy = (Date.now() - lastRealtimeStrokeAt) < 2500
+                || Boolean(window.rtCanvasMesh && window.rtCanvasMesh.hasOpenPeer());
+            scheduleDrawPoll(p2pHealthy ? 420 : (receivedCount > 0 ? 85 : 120));
+        } else if (gameState.status === 'ended' && !endedDrawSynced) {
+            scheduleDrawPoll(receivedCount > 0 ? 60 : 160);
         }
     }
 }
 
+function formatChatClock(rawTime) {
+    try {
+        const dt = typeof rawTime === 'number' && rawTime > 0
+            ? new Date(rawTime)
+            : (rawTime ? new Date(String(rawTime).replace(' ', 'T')) : new Date());
+        if (Number.isNaN(dt.getTime())) return '';
+        return dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+    } catch (e) {
+        return '';
+    }
+}
+
+function getMessageTimestampMs(m) {
+    if (m && typeof m.timestamp_ms === 'number' && m.timestamp_ms > 0) return m.timestamp_ms;
+    if (m && m.created_at) {
+        const parsed = Date.parse(String(m.created_at).replace(' ', 'T'));
+        if (!Number.isNaN(parsed)) return parsed;
+    }
+    return Date.now();
+}
+
+function isChatNearBottom(box) {
+    if (!box) return true;
+    return Math.abs(box.scrollTop) <= 48;
+}
+
+function updateChatScrollButton(kind) {
+    const btn = document.getElementById(kind === 'mobile' ? 'chat-scroll-btn-mobile' : 'chat-scroll-btn-desktop');
+    if (!btn) return;
+    const count = chatScrolledUnread[kind] || 0;
+    const labelEl = btn.querySelector('span');
+    if (labelEl) {
+        labelEl.textContent = count > 1 ? `${count > 99 ? '99+' : count} new messages` : 'New messages';
+    }
+    if (count > 0) {
+        btn.classList.remove('hidden');
+        btn.classList.add('inline-flex');
+    } else {
+        btn.classList.add('hidden');
+        btn.classList.remove('inline-flex');
+    }
+}
+
+function scrollChatToBottom(target = 'all') {
+    const pairs = target === 'desktop'
+        ? [['desktop', 'chat-box']]
+        : (target === 'mobile'
+            ? [['mobile', 'chat-box-mobile']]
+            : [['desktop', 'chat-box'], ['mobile', 'chat-box-mobile']]);
+
+    pairs.forEach(([kind, boxId]) => {
+        const box = document.getElementById(boxId);
+        if (box) {
+            try {
+                box.scrollTo({ top: 0, behavior: 'smooth' });
+            } catch (e) {
+                box.scrollTop = 0;
+            }
+        }
+        chatScrolledUnread[kind] = 0;
+        updateChatScrollButton(kind);
+    });
+}
+window.scrollChatToBottom = scrollChatToBottom;
+
+function trimChatBoxOverflow(box, maxNodes = 140) {
+    if (!box) return;
+    while (box.children.length > maxNodes && box.lastElementChild) {
+        box.removeChild(box.lastElementChild);
+    }
+}
+
+function renderPendingChatBubble(clientOpId, msgText) {
+    const boxes = [
+        ['desktop', document.getElementById('chat-box')],
+        ['mobile', document.getElementById('chat-box-mobile')],
+    ];
+    boxes.forEach(([kind, box]) => {
+        if (!box) return;
+        const div = document.createElement('div');
+        div.dataset.pendingChat = clientOpId;
+        div.className = 'flex flex-col mb-2 max-w-[88%] ml-auto items-end opacity-70 transition-opacity duration-150';
+        div.innerHTML = `
+            <div class="flex items-center gap-1.5 mb-0.5 px-1">
+                <span class="text-[10px] font-black text-ink/55">You</span>
+                <span class="font-mono text-[9px] text-ink/45">Sending...</span>
+            </div>
+            <div class="px-3.5 py-2 rounded-2xl border-2 border-dashed border-ink bg-pop-blue/45 text-ink rounded-tr-none font-bold text-sm leading-snug break-words">
+                ${escapeHTML(msgText)}
+            </div>
+        `;
+        box.prepend(div);
+        box.scrollTop = 0;
+        chatScrolledUnread[kind] = 0;
+        updateChatScrollButton(kind);
+        trimChatBoxOverflow(box);
+    });
+}
+
+function removePendingChatBubble(clientOpId) {
+    if (!clientOpId) return;
+    [document.getElementById('chat-box'), document.getElementById('chat-box-mobile')].forEach(box => {
+        if (!box) return;
+        Array.from(box.children).forEach(child => {
+            if (child.dataset && child.dataset.pendingChat === clientOpId) {
+                child.remove();
+            }
+        });
+    });
+}
+
 function handleIncomingMessage(m, playEffects = true, allowChatPing = true) {
+    if (!m || !m.id) return false;
+    if (m.client_id) {
+        removePendingChatBubble(String(m.client_id));
+    }
     if (processedMsgIds.has(m.id)) return false;
     processedMsgIds.add(m.id);
 
     if (m.id > gameState.lastMsgId) gameState.lastMsgId = m.id;
+    clearTypingIndicator(m.player_id);
 
     const username = m.username || 'System';
 
@@ -1738,6 +2839,10 @@ function handleIncomingMessage(m, playEffects = true, allowChatPing = true) {
         if (playEffects) showReaction(m.message);
         return false;
     }
+
+    const myId = player.id || player.player_id;
+    const isMe = (m.player_id && myId && String(m.player_id) === String(myId))
+        || (!m.player_id && m.username && player.username && m.username === player.username);
 
     let triggeredChatSound = false;
     if (m.type === 'chat' && playEffects && allowChatPing) {
@@ -1749,48 +2854,75 @@ function handleIncomingMessage(m, playEffects = true, allowChatPing = true) {
         } catch (e) { }
     }
 
-    const createMsg = () => {
+    if (m.type === 'guess' && playEffects) {
+        try {
+            sfx.play(isMe ? 'success' : 'achieve');
+            if (isMe && GAME_SHOW_CONFETTI && typeof confetti === 'function') {
+                confetti({ particleCount: 80, spread: 65, origin: { y: 0.8 }, colors: ['#b9f6ca', '#facc15'] });
+            }
+        } catch (e) { }
+    }
+
+    const msgTs = getMessageTimestampMs(m);
+    const clockLabel = formatChatClock(m.timestamp_ms || m.created_at || msgTs);
+    const avatarText = m.avatar ? String(m.avatar) : '';
+
+    const createMsg = (box) => {
         const div = document.createElement('div');
-        div.className = "chat-msg transition-all duration-300";
+        div.className = "chat-msg transition-all duration-200";
 
         if (m.type === 'guess' || m.is_system) {
             if (m.type === 'guess') {
-                if (playEffects) {
-                    try {
-                        const myId = player.id || player.player_id;
-                        const isMe = (m.player_id && myId && String(m.player_id) === String(myId))
-                            || (!m.player_id && m.username && player.username && m.username === player.username);
-                        sfx.play(isMe ? 'success' : 'achieve');
-                        if (GAME_SHOW_CONFETTI && typeof confetti === 'function') {
-                            confetti({ particleCount: isMe ? 80 : 55, spread: isMe ? 65 : 50, origin: { y: 0.8 }, colors: ['#b9f6ca', '#facc15'] });
-                        }
-                    } catch (e) { }
-                }
+                const guessLabel = isMe ? 'You guessed the word!' : `${username} guessed the word!`;
                 div.className = "flex justify-center my-2 px-1 w-full";
                 div.innerHTML = `
                     <div class="bg-pop-green border-2 border-ink px-3.5 py-1.5 rounded-xl shadow-[2px_2px_0px_#1e1e1e] text-xs font-black text-center inline-flex items-center justify-center gap-1.5">
                         ${renderUiIcon('sparkles', 'w-3.5 h-3.5 shrink-0')}
-                        <span>${escapeHTML(username)} guessed the word!</span>
+                        <span>${escapeHTML(guessLabel)}</span>
                     </div>
                 `;
             } else {
+                const isCloseHint = m.message === 'is so close!' && m.player_id;
+                const systemText = isCloseHint ? `${username} is so close!` : m.message;
                 div.className = "flex justify-center my-1.5 px-1 w-full";
                 div.innerHTML = `
-                    <div class="bg-pop-yellow/90 border-2 border-ink px-3 py-1 rounded-full shadow-[2px_2px_0px_#1e1e1e] text-[11px] font-black text-center">
-                        ${escapeHTML(m.message)}
+                    <div class="${isCloseHint ? 'bg-amber-200' : 'bg-pop-yellow/90'} border-2 border-ink px-3 py-1 rounded-full shadow-[2px_2px_0px_#1e1e1e] text-[11px] font-black text-center">
+                        ${escapeHTML(systemText)}
                     </div>
                 `;
             }
         } else {
-            const myId = player.id || player.player_id;
-            const isMe = m.player_id == myId;
-            div.className = `flex flex-col mb-2.5 max-w-[88%] ${isMe ? 'ml-auto items-end' : 'mr-auto items-start'}`;
-            div.innerHTML = `
+            const topSibling = box ? box.firstElementChild : null;
+            const prevAuthor = topSibling && topSibling.dataset ? topSibling.dataset.chatAuthor : '';
+            const prevTs = topSibling && topSibling.dataset ? Number(topSibling.dataset.chatTs || 0) : 0;
+            const isGrouped = Boolean(
+                prevAuthor
+                && m.player_id
+                && prevAuthor === String(m.player_id)
+                && !(topSibling.dataset && topSibling.dataset.pendingChat)
+                && Math.abs(msgTs - prevTs) < 45000
+            );
+
+            div.dataset.chatAuthor = m.player_id ? String(m.player_id) : '';
+            div.dataset.chatTs = String(msgTs);
+            div.className = `flex flex-col ${isGrouped ? 'mb-1' : 'mb-2.5'} max-w-[88%] ${isMe ? 'ml-auto items-end' : 'mr-auto items-start'}`;
+
+            const headerHtml = isGrouped ? '' : `
                 <div class="flex items-center gap-1.5 mb-0.5 px-1">
-                    <span class="text-[10px] font-black text-ink/55">${escapeHTML(username)}</span>
+                    ${avatarText ? `<span class="text-xs leading-none">${escapeHTML(avatarText)}</span>` : ''}
+                    <span class="text-[10px] font-black text-ink/60">${escapeHTML(isMe ? 'You' : username)}</span>
+                    ${clockLabel ? `<span class="font-mono text-[9px] text-ink/40">${escapeHTML(clockLabel)}</span>` : ''}
                 </div>
-                <div class="px-3.5 py-2 rounded-2xl border-2 border-ink shadow-[2px_2px_0px_#1e1e1e] font-bold text-sm leading-snug break-words
-                    ${isMe ? 'bg-pop-blue/65 text-ink rounded-tr-none' : 'bg-white text-ink rounded-tl-none'}">
+            `;
+
+            const bubbleCorners = isGrouped
+                ? 'rounded-2xl'
+                : (isMe ? 'rounded-2xl rounded-tr-none' : 'rounded-2xl rounded-tl-none');
+
+            div.innerHTML = `
+                ${headerHtml}
+                <div class="px-3.5 py-2 ${bubbleCorners} border-2 border-ink shadow-[2px_2px_0px_#1e1e1e] font-bold text-sm leading-snug break-words
+                    ${isMe ? 'bg-pop-blue/65 text-ink' : 'bg-white text-ink'}">
                     ${escapeHTML(m.message)}
                 </div>
             `;
@@ -1798,11 +2930,22 @@ function handleIncomingMessage(m, playEffects = true, allowChatPing = true) {
         return div;
     };
 
-    // Add to standard chat boxes
-    const chatBoxDesktop = document.getElementById('chat-box');
-    const chatBoxMobile = document.getElementById('chat-box-mobile');
-    [chatBoxDesktop, chatBoxMobile].forEach(box => {
-        if (box) box.prepend(createMsg());
+    // Add to standard chat boxes while preserving scroll position when browsing history
+    [
+        ['desktop', document.getElementById('chat-box')],
+        ['mobile', document.getElementById('chat-box-mobile')],
+    ].forEach(([kind, box]) => {
+        if (!box) return;
+        const nearBottom = isChatNearBottom(box);
+        box.prepend(createMsg(box));
+        trimChatBoxOverflow(box);
+        if (isMe || nearBottom) {
+            box.scrollTop = 0;
+            chatScrolledUnread[kind] = 0;
+        } else {
+            chatScrolledUnread[kind] = (chatScrolledUnread[kind] || 0) + 1;
+        }
+        updateChatScrollButton(kind);
     });
 
     // Unread indicator + Mobile floating chat over canvas
@@ -1820,12 +2963,18 @@ function handleIncomingMessage(m, playEffects = true, allowChatPing = true) {
 }
 
 async function syncChat() {
+    if (isSyncingChat) {
+        pendingSyncChat = true;
+        return initialChatPromise || undefined;
+    }
+    isSyncingChat = true;
     const req = (async () => {
         try {
             const res = await (await fetch(`${APP_ROOT}api/chat/messages?last_id=${gameState.lastMsgId}`, {
                 headers: apiHeaders()
             })).json();
             handleFetchResult(true);
+            updateChatLiveBadge(true);
             if (res.data && res.data.messages) {
                 const playEffects = hasLoadedInitialChat;
                 let playedChatPingInBatch = false;
@@ -1838,6 +2987,13 @@ async function syncChat() {
             }
         } catch (e) {
             handleFetchResult(false);
+            updateChatLiveBadge(false);
+        } finally {
+            isSyncingChat = false;
+            if (pendingSyncChat) {
+                pendingSyncChat = false;
+                setTimeout(() => syncChat(), 80);
+            }
         }
     })();
     if (!initialChatPromise) {
@@ -2000,6 +3156,68 @@ async function sendChatMobile(e) {
     return submitChatFromInput(e, 'chat-input-mobile');
 }
 
+function updateChatCharCounter(kind, len) {
+    const countEl = document.getElementById(kind === 'mobile' ? 'chat-char-count-mobile' : 'chat-char-count-desktop');
+    if (countEl) {
+        countEl.textContent = `${len}/255`;
+        countEl.classList.toggle('hidden', len < 180);
+        countEl.classList.toggle('text-pop-red', len >= 240);
+    }
+    if (kind === 'mobile') {
+        const mobileMeta = document.getElementById('chat-meta-mobile');
+        const typingEl = document.getElementById('chat-typing-mobile');
+        if (mobileMeta) {
+            const hasTyping = Boolean(typingEl && typingEl.textContent.trim().length > 0);
+            mobileMeta.classList.toggle('hidden', !hasTyping && len < 180);
+        }
+    }
+}
+
+function initChatExperienceHooks() {
+    [
+        ['desktop', 'chat-input', 'chat-box'],
+        ['mobile', 'chat-input-mobile', 'chat-box-mobile'],
+    ].forEach(([kind, inputId, boxId]) => {
+        const input = document.getElementById(inputId);
+        if (input && !input.dataset.chatBound) {
+            input.dataset.chatBound = '1';
+            input.addEventListener('input', () => {
+                const len = input.value.length;
+                updateChatCharCounter(kind, len);
+                broadcastTypingState(len > 0 && input.value.trim().length > 0);
+            });
+            input.addEventListener('blur', () => {
+                broadcastTypingState(false);
+            });
+        }
+
+        const box = document.getElementById(boxId);
+        if (box && !box.dataset.chatScrollBound) {
+            box.dataset.chatScrollBound = '1';
+            box.addEventListener('scroll', () => {
+                if (isChatNearBottom(box) && chatScrolledUnread[kind] > 0) {
+                    chatScrolledUnread[kind] = 0;
+                    updateChatScrollButton(kind);
+                }
+            }, { passive: true });
+        }
+    });
+    updateChatLiveBadge(true);
+}
+
+function scheduleChatPoll(delayMs = 1000) {
+    if (chatPollTimer) clearTimeout(chatPollTimer);
+    chatPollTimer = setTimeout(async () => {
+        if (canPoll('chat')) {
+            await syncChat();
+        }
+        const p2pHealthy = (Date.now() - lastRealtimeChatAt) < 12000
+            || Boolean(window.rtCanvasMesh && window.rtCanvasMesh.hasOpenPeer());
+        updateChatLiveBadge(true);
+        scheduleChatPoll(p2pHealthy ? 2200 : 1000);
+    }, delayMs);
+}
+
 async function submitChatFromInput(e, inputId) {
     if (e) e.preventDefault();
 
@@ -2012,32 +3230,89 @@ async function submitChatFromInput(e, inputId) {
         return;
     }
 
-    const msg = input.value.trim();
+    const msg = input.value.trim().slice(0, 255);
     if (!msg) return;
     input.value = '';
+    updateChatCharCounter(inputId === 'chat-input-mobile' ? 'mobile' : 'desktop', 0);
+    broadcastTypingState(false);
 
-    await submitChat(msg);
+    await submitChat(msg, input);
 }
 
-async function submitChat(msg) {
+async function submitChat(msg, sourceInput = null) {
     if (!hasLoadedInitialChat && initialChatPromise) {
         try { await initialChatPromise; } catch (e) { }
     }
     hasLoadedInitialChat = true;
+
+    const myId = Number(player.id || player.player_id || 0);
+    const clientOpId = `c_${myId || 'p'}_${Date.now().toString(36)}_${++chatClientSeq}`;
+    renderPendingChatBubble(clientOpId, msg);
+
     try {
         const response = await fetch(`${APP_ROOT}api/chat/messages`, {
             method: 'POST',
             headers: apiHeaders({ 'Content-Type': 'application/x-www-form-urlencoded' }),
-            body: new URLSearchParams({ message: msg })
+            body: new URLSearchParams({ message: msg, client_id: clientOpId })
         });
         const res = await response.json().catch(() => null);
+        removePendingChatBubble(clientOpId);
+
         if (response.ok && res && res.success) {
-            syncChat();
-        } else if (res && res.error) {
-            showToast({ type: 'system', username: 'System', message: res.error });
+            handleFetchResult(true);
+            updateChatLiveBadge(true);
+            const serverMessages = (res.data && Array.isArray(res.data.messages))
+                ? res.data.messages
+                : (Array.isArray(res.messages) ? res.messages : null);
+
+            if (serverMessages) {
+                if (serverMessages.length > 0) {
+                    const rc = String((window.rtCanvasMesh && window.rtCanvasMesh.roomCode) || player.room_code || '').trim().toUpperCase();
+                    if (window.rtCanvasMesh) {
+                        lastRealtimeChatAt = Date.now();
+                        window.rtCanvasMesh.broadcast({
+                            t: 'chat',
+                            rc,
+                            messages: serverMessages,
+                        });
+                    }
+                    let playedPing = false;
+                    let hasGuess = false;
+                    serverMessages.forEach(item => {
+                        if (!item) return;
+                        if (item.type === 'guess') hasGuess = true;
+                        if (handleIncomingMessage(item, true, !playedPing)) {
+                            playedPing = true;
+                        }
+                    });
+                    updatePersist();
+                    if (hasGuess) {
+                        setTimeout(() => syncState(), 40);
+                    }
+                } else {
+                    showToast({ type: 'system', username: 'System', message: 'You already guessed this word!' });
+                }
+            } else {
+                syncChat();
+            }
+        } else {
+            if (sourceInput && !sourceInput.value && (response.status >= 500 || response.status === 429)) {
+                sourceInput.value = msg;
+                updateChatCharCounter(sourceInput.id === 'chat-input-mobile' ? 'mobile' : 'desktop', msg.length);
+            }
+            if (res && res.error) {
+                showToast({ type: 'system', username: 'System', message: res.error });
+            }
         }
     } catch (e) {
+        removePendingChatBubble(clientOpId);
+        if (sourceInput && !sourceInput.value) {
+            sourceInput.value = msg;
+            updateChatCharCounter(sourceInput.id === 'chat-input-mobile' ? 'mobile' : 'desktop', msg.length);
+        }
         handleFetchResult(false);
+        updateChatLiveBadge(false);
+        showToast({ type: 'system', username: 'System', message: 'Connection hiccup — message restored to input.' });
     }
 }
 
@@ -2049,11 +3324,31 @@ async function sendReaction(emoji) {
     try { sfx.play('pop'); } catch (e) { }
     showReaction(emoji);
 
-    await fetch(`${APP_ROOT}api/chat/reactions`, {
-        method: 'POST',
-        headers: apiHeaders({ 'Content-Type': 'application/x-www-form-urlencoded' }),
-        body: new URLSearchParams({ emoji: emoji })
-    });
+    try {
+        const response = await fetch(`${APP_ROOT}api/chat/reactions`, {
+            method: 'POST',
+            headers: apiHeaders({ 'Content-Type': 'application/x-www-form-urlencoded' }),
+            body: new URLSearchParams({ emoji: emoji })
+        });
+        const res = await response.json().catch(() => null);
+        const reaction = (res && res.data && res.data.reaction) || (res && res.reaction) || null;
+        if (response.ok && reaction) {
+            if (reaction.id) {
+                processedMsgIds.add(reaction.id);
+                if (reaction.id > gameState.lastMsgId) gameState.lastMsgId = reaction.id;
+                updatePersist();
+            }
+            if (window.rtCanvasMesh) {
+                const rc = String((window.rtCanvasMesh && window.rtCanvasMesh.roomCode) || player.room_code || '').trim().toUpperCase();
+                lastRealtimeChatAt = Date.now();
+                window.rtCanvasMesh.broadcast({
+                    t: 'reaction',
+                    rc,
+                    reaction,
+                });
+            }
+        }
+    } catch (e) { }
 }
 
 function showReaction(emoji) {
@@ -2194,26 +3489,66 @@ function floodFillOnContext(targetCtx, targetCanvas, startNX, startNY, fillColor
 
     const TOLERANCE = 20;
     const visited = new Uint8Array(w * h);
-    const stack = [sy * w + sx];
-    visited[sy * w + sx] = 1;
+    const stack = [sx, sy];
 
     while (stack.length > 0) {
-        const idx = stack.pop();
-        const cx = idx % w;
-        const cy = (idx - cx) / w;
-        const pIdx = idx * 4;
+        const cy = stack.pop();
+        const cx = stack.pop();
+        const rowOffset = cy * w;
+        if (visited[rowOffset + cx]) continue;
+        if (!colorsMatch(data, (rowOffset + cx) * 4, targetColor, TOLERANCE)) continue;
 
-        if (!colorsMatch(data, pIdx, targetColor, TOLERANCE)) continue;
+        let xLeft = cx;
+        while (
+            xLeft > 0
+            && !visited[rowOffset + xLeft - 1]
+            && colorsMatch(data, (rowOffset + xLeft - 1) * 4, targetColor, TOLERANCE)
+        ) {
+            xLeft--;
+        }
 
-        data[pIdx]     = fill[0];
-        data[pIdx + 1] = fill[1];
-        data[pIdx + 2] = fill[2];
-        data[pIdx + 3] = fill[3];
+        let xRight = cx;
+        while (
+            xRight + 1 < w
+            && !visited[rowOffset + xRight + 1]
+            && colorsMatch(data, (rowOffset + xRight + 1) * 4, targetColor, TOLERANCE)
+        ) {
+            xRight++;
+        }
 
-        if (cx + 1 < w && !visited[idx + 1]) { visited[idx + 1] = 1; stack.push(idx + 1); }
-        if (cx - 1 >= 0 && !visited[idx - 1]) { visited[idx - 1] = 1; stack.push(idx - 1); }
-        if (cy + 1 < h && !visited[idx + w]) { visited[idx + w] = 1; stack.push(idx + w); }
-        if (cy - 1 >= 0 && !visited[idx - w]) { visited[idx - w] = 1; stack.push(idx - w); }
+        let spanAbove = false;
+        let spanBelow = false;
+        for (let x = xLeft; x <= xRight; x++) {
+            const pPos = rowOffset + x;
+            visited[pPos] = 1;
+            const pIdx = pPos * 4;
+            data[pIdx] = fill[0];
+            data[pIdx + 1] = fill[1];
+            data[pIdx + 2] = fill[2];
+            data[pIdx + 3] = fill[3];
+
+            if (cy > 0) {
+                const upPos = pPos - w;
+                const upMatch = !visited[upPos] && colorsMatch(data, upPos * 4, targetColor, TOLERANCE);
+                if (!spanAbove && upMatch) {
+                    stack.push(x, cy - 1);
+                    spanAbove = true;
+                } else if (spanAbove && !upMatch) {
+                    spanAbove = false;
+                }
+            }
+
+            if (cy + 1 < h) {
+                const downPos = pPos + w;
+                const downMatch = !visited[downPos] && colorsMatch(data, downPos * 4, targetColor, TOLERANCE);
+                if (!spanBelow && downMatch) {
+                    stack.push(x, cy + 1);
+                    spanBelow = true;
+                } else if (spanBelow && !downMatch) {
+                    spanBelow = false;
+                }
+            }
+        }
     }
 
     targetCtx.putImageData(imageData, 0, 0);
@@ -2285,10 +3620,17 @@ function clearCanvasAction() {
     if (!gameState.myTurn || gameState.status !== 'drawing') return;
     try { sfx.play('pop'); } catch (e) { }
     painting = false;
+    activePointerId = null;
+    liveSmoothState = null;
+    liveRtStreamBuffer = [];
     pointsBuffer = [];
     shapeStartPos = null;
     shapeCurrentPos = null;
-    shapeBaseSnapshot = null;
+    shapeBaseCanvas = null;
+    if (penFlushTimer) {
+        clearTimeout(penFlushTimer);
+        penFlushTimer = null;
+    }
     isFirstBatchOfStroke = true;
 
     clearCanvasPixels();
@@ -2360,27 +3702,112 @@ async function returnToLobby() {
     window.location.href = APP_ROOT;
 }
 
-async function copyRoomCode(e) {
-    if (e) e.stopPropagation();
-    const code = (document.getElementById('room-code-display')?.textContent || '').trim();
-    const shareUrl = APP_ROOT + '?join=' + code;
+let copyBannerTimer = null;
+let copyBtnTimer = null;
+
+async function writeTextToClipboard(text) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        try {
+            await navigator.clipboard.writeText(text);
+            return true;
+        } catch (e) { }
+    }
+
+    const tmp = document.createElement('textarea');
+    tmp.value = text;
+    tmp.setAttribute('readonly', '');
+    tmp.style.position = 'fixed';
+    tmp.style.top = '0';
+    tmp.style.left = '0';
+    tmp.style.width = '1px';
+    tmp.style.height = '1px';
+    tmp.style.opacity = '0';
+    document.body.appendChild(tmp);
+    tmp.select();
+    tmp.setSelectionRange(0, text.length);
+    let copied = false;
+    try {
+        copied = document.execCommand('copy');
+    } catch (e) {
+        copied = false;
+    }
+    tmp.remove();
+    return copied;
+}
+
+async function copyRoomCode(modeOrEvent = 'link', maybeEvent = null) {
+    const evt = (modeOrEvent && typeof modeOrEvent === 'object') ? modeOrEvent : maybeEvent;
+    if (evt && typeof evt.stopPropagation === 'function') evt.stopPropagation();
+
+    const mode = modeOrEvent === 'code' ? 'code' : 'link';
+    const code = (document.getElementById('room-code-display')?.textContent || player.room_code || '').trim().toUpperCase();
+    if (!code) return;
+
+    const payload = mode === 'code' ? code : `${APP_ROOT}?join=${encodeURIComponent(code)}`;
 
     try {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-            await navigator.clipboard.writeText(shareUrl);
+        const ok = await writeTextToClipboard(payload);
+        if (!ok) return;
+
+        const codeBtn = document.getElementById('copy-code-btn');
+        const linkBtn = document.getElementById('copy-link-btn');
+        const codeIcon = document.getElementById('copy-code-icon');
+        const linkIcon = document.getElementById('copy-link-icon');
+        const linkLabel = document.getElementById('copy-link-label');
+
+        const copySvg = '<svg class="w-3.5 h-3.5 sm:w-4 sm:h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>';
+        const linkSvg = '<svg class="w-3.5 h-3.5 sm:w-4 sm:h-4" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/><path stroke-linecap="round" stroke-linejoin="round" d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/></svg>';
+        const checkSvg = '<svg class="w-3.5 h-3.5 sm:w-4 sm:h-4 text-ink" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>';
+
+        if (copyBtnTimer) clearTimeout(copyBtnTimer);
+        if (codeBtn) codeBtn.classList.remove('bg-pop-green');
+        if (linkBtn) {
+            linkBtn.classList.remove('bg-pop-green');
+            linkBtn.classList.add('bg-pop-blue/25');
+        }
+        if (codeIcon) codeIcon.innerHTML = copySvg;
+        if (linkIcon) linkIcon.innerHTML = linkSvg;
+        if (linkLabel) linkLabel.textContent = 'Invite';
+
+        if (mode === 'code') {
+            if (codeBtn) codeBtn.classList.add('bg-pop-green');
+            if (codeIcon) codeIcon.innerHTML = checkSvg;
         } else {
-            const tmp = document.createElement('input');
-            tmp.value = shareUrl;
-            document.body.appendChild(tmp);
-            tmp.select();
-            document.execCommand('copy');
-            tmp.remove();
+            if (linkBtn) {
+                linkBtn.classList.remove('bg-pop-blue/25');
+                linkBtn.classList.add('bg-pop-green');
+            }
+            if (linkIcon) linkIcon.innerHTML = checkSvg;
+            if (linkLabel) linkLabel.textContent = 'Copied!';
         }
-        const tooltip = document.getElementById('copy-tooltip');
-        if (tooltip) {
-            tooltip.classList.remove('opacity-0');
-            setTimeout(() => tooltip.classList.add('opacity-0'), 2000);
+
+        copyBtnTimer = setTimeout(() => {
+            if (codeBtn) codeBtn.classList.remove('bg-pop-green');
+            if (linkBtn) {
+                linkBtn.classList.remove('bg-pop-green');
+                linkBtn.classList.add('bg-pop-blue/25');
+            }
+            if (codeIcon) codeIcon.innerHTML = copySvg;
+            if (linkIcon) linkIcon.innerHTML = linkSvg;
+            if (linkLabel) linkLabel.textContent = 'Invite';
+        }, 1800);
+
+        const banner = document.getElementById('copy-feedback-banner');
+        const bannerText = document.getElementById('copy-feedback-text');
+        if (banner && bannerText) {
+            bannerText.textContent = mode === 'code'
+                ? `Room code ${code} copied!`
+                : `Invite link for ${code} copied!`;
+            banner.classList.remove('opacity-0', '-translate-y-3');
+            banner.classList.add('opacity-100', 'translate-y-0');
+
+            if (copyBannerTimer) clearTimeout(copyBannerTimer);
+            copyBannerTimer = setTimeout(() => {
+                banner.classList.remove('opacity-100', 'translate-y-0');
+                banner.classList.add('opacity-0', '-translate-y-3');
+            }, 2000);
         }
+
         try { sfx.play('success'); } catch (e) { }
     } catch (err) {
         console.error('Failed to copy: ', err);
@@ -2613,6 +4040,9 @@ window.dismissMobileKeyboard = dismissMobileKeyboard;
 
 const stopAllGameAudio = () => {
     try {
+        if (window.rtCanvasMesh && typeof window.rtCanvasMesh.destroy === 'function') {
+            window.rtCanvasMesh.destroy();
+        }
         if (window.voiceChat && typeof window.voiceChat.leaveVoice === 'function') {
             window.voiceChat.leaveVoice(true, null, true);
         }
@@ -2626,17 +4056,13 @@ window.addEventListener('beforeunload', stopAllGameAudio);
 // --- Engine Start ---
 updateBrushPreview();
 syncChatSfxButtonsUI();
+initChatExperienceHooks();
 setTimeout(() => syncState(), 100);
 setTimeout(() => syncChat(), 120);
 setInterval(() => canPoll('state') && syncState(), 1000);
-setInterval(() => canPoll('draw') && syncDraw(), 200);
-setInterval(() => canPoll('chat') && syncChat(), 1000);
-setInterval(() => {
-    if (gameState.myTurn && gameState.status === 'drawing' && pointsBuffer.length > 0) {
-        flushPenBuffer(false);
-    }
-}, 180);
+scheduleDrawPoll(140);
+scheduleChatPoll(1000);
 if (timerInterval) clearInterval(timerInterval);
-timerInterval = setInterval(() => updateLocalTimer(), 1000);
+timerInterval = setInterval(() => updateLocalTimer(), 250);
 
 // End of Game Script

@@ -20,6 +20,10 @@ class SettingController extends Controller
         'maintenance_mode',
         'allow_room_creation',
         'allow_public_rooms',
+        'allow_midgame_join',
+        'midgame_show_in_public_lobby',
+        'midgame_allow_final_round',
+        'midgame_allow_draw_turn',
         'hints_enabled',
         'close_guess_hints_enabled',
         'reactions_enabled',
@@ -43,7 +47,7 @@ class SettingController extends Controller
         $validated = $request->validated();
 
         foreach (self::BOOLEAN_KEYS as $key) {
-            Setting::setValue($key, $request->has($key) ? '1' : '0');
+            Setting::setValue($key, $request->boolean($key) ? '1' : '0');
             unset($validated[$key]);
         }
 
@@ -75,6 +79,14 @@ class SettingController extends Controller
 
         if (array_key_exists('voice_max_participants', $validated) && $validated['voice_max_participants'] !== null) {
             $validated['voice_max_participants'] = (string) max(2, min(40, (int) $validated['voice_max_participants']));
+        }
+
+        if (array_key_exists('midgame_join_visibility', $validated) && $validated['midgame_join_visibility'] !== null) {
+            $validated['midgame_join_visibility'] = Setting::normalizeMidgameVisibility((string) $validated['midgame_join_visibility']);
+        }
+
+        if (array_key_exists('midgame_initial_score_mode', $validated) && $validated['midgame_initial_score_mode'] !== null) {
+            $validated['midgame_initial_score_mode'] = Setting::normalizeMidgameScoreMode((string) $validated['midgame_initial_score_mode']);
         }
 
         foreach ($validated as $key => $value) {
@@ -120,6 +132,22 @@ class SettingController extends Controller
             ->with('msg', $targetEnabled
                 ? 'Voice / audio chat enabled for players.'
                 : 'Voice / audio chat disabled across all rooms.');
+    }
+
+    public function toggleMidgameJoin(Request $request): RedirectResponse
+    {
+        $targetEnabled = $request->has('enabled')
+            ? filter_var($request->input('enabled'), FILTER_VALIDATE_BOOLEAN)
+            : ! Setting::getBool('allow_midgame_join', true);
+
+        Setting::setValue('allow_midgame_join', $targetEnabled ? '1' : '0');
+        Cache::forget('api:settings');
+
+        return redirect()
+            ->back()
+            ->with('msg', $targetEnabled
+                ? 'Mid-game joining enabled globally across eligible rooms.'
+                : 'Mid-game joining disabled globally.');
     }
 
     public function reset(): RedirectResponse

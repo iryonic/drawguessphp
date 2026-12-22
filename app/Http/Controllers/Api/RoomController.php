@@ -51,6 +51,9 @@ class RoomController extends Controller
                 roomName: $validated['room_name'] ?? null,
                 wordCategory: (string) ($validated['word_category'] ?? 'all'),
                 customWords: (string) ($validated['custom_words'] ?? ''),
+                allowMidgameJoin: array_key_exists('allow_midgame_join', $validated)
+                    ? filter_var($validated['allow_midgame_join'], FILTER_VALIDATE_BOOLEAN)
+                    : true,
             );
 
             return $this->successResponse($data);

@@ -30,6 +30,7 @@ class StoreRoomRequest extends ApiFormRequest
             'word_category' => ['nullable', 'string', Rule::in($categories)],
             'custom_words' => ['nullable', 'string', 'max:2000'],
             'is_public' => ['nullable'],
+            'allow_midgame_join' => ['nullable'],
             'room_name' => ['nullable', 'string', 'max:60'],
         ];
     }

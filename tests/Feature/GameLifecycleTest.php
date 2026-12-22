@@ -130,11 +130,13 @@ class GameLifecycleTest extends TestCase
             ->assertJsonPath('data.room.status', RoomStatus::Playing->value)
             ->assertJsonPath('data.round.status', RoundStatus::Choosing->value);
 
-        // Joining an in-progress room fails
+        // Joining an in-progress room fails when admin disables mid-game join
+        Setting::setValue('allow_midgame_join', '0');
         $this->postJson('/api/rooms/join', [
             'username' => 'Latecomer',
             'room_code' => $room->room_code,
         ])->assertStatus(409);
+        Setting::setValue('allow_midgame_join', '1');
 
         $round = Round::query()->where('room_id', $room->id)->latest('id')->firstOrFail();
         $drawer = $round->drawer_id === $host->id ? $host : $guest;
@@ -249,6 +251,11 @@ class GameLifecycleTest extends TestCase
         $this->withHeaders(['X-Player-Token' => $guesser->session_token])
             ->postJson('/api/chat/messages', ['message' => 'random guess'])
             ->assertOk();
+
+        $this->withHeaders(['X-Player-Token' => $guesser->session_token])
+            ->getJson('/api/chat/messages?last_id=0')
+            ->assertOk()
+            ->assertJsonStructure(['success', 'data' => ['messages']]);
 
         // Guesser submits exact word (case-insensitive)
         $this->withHeaders(['X-Player-Token' => $guesser->session_token])
@@ -899,12 +906,38 @@ class GameLifecycleTest extends TestCase
         $this->assertSame($strokeId, $retry->json('data.id'));
         $this->assertSame(1, $round->strokes()->count());
 
-        // Matching round_id returns the stroke; mismatched round_id returns empty without throwing
+        // Matching round_id returns the stroke with rounded coords and op_id; mismatched round_id returns empty without throwing
         $this->withHeaders(['X-Player-Token' => $guesser->session_token])
             ->getJson("/api/draw/strokes?last_id=0&round_id={$round->id}")
             ->assertOk()
             ->assertJsonPath('data.round_id', $round->id)
+            ->assertJsonPath('data.strokes.0.op_id', 'r_op_1')
             ->assertJsonCount(1, 'data.strokes');
+
+        // P2P canvas signaling relays only within the same room and ignores cross-room targets
+        $otherRoom = Room::factory()->playing()->create();
+        $outsider = Player::factory()->for($otherRoom)->create(['session_token' => 'tok_ds_outsider']);
+
+        $this->withHeaders(['X-Player-Token' => $drawer->session_token])
+            ->postJson('/api/draw/rtc', [
+                'outbound' => [
+                    ['target_id' => $guesser->id, 'type' => 'offer', 'payload' => '{"type":"offer","sdp":"draw"}'],
+                    ['target_id' => $outsider->id, 'type' => 'offer', 'payload' => '{"type":"offer","sdp":"evil"}'],
+                ],
+            ])
+            ->assertOk();
+
+        $this->withHeaders(['X-Player-Token' => $guesser->session_token])
+            ->postJson('/api/draw/rtc', ['outbound' => []])
+            ->assertOk()
+            ->assertJsonCount(1, 'data.signals')
+            ->assertJsonPath('data.signals.0.sender_id', $drawer->id)
+            ->assertJsonPath('data.signals.0.type', 'offer');
+
+        $this->withHeaders(['X-Player-Token' => $outsider->session_token])
+            ->postJson('/api/draw/rtc', ['outbound' => []])
+            ->assertOk()
+            ->assertJsonCount(0, 'data.signals');
 
         $this->withHeaders(['X-Player-Token' => $guesser->session_token])
             ->getJson('/api/draw/strokes?last_id=0&round_id=999999')
@@ -982,5 +1015,119 @@ class GameLifecycleTest extends TestCase
             ->postJson('/api/game/sync')
             ->assertOk()
             ->assertJsonPath('data.round.auto_return', true);
+    }
+
+    public function test_realtime_chat_ack_returns_serialized_messages_with_client_id_without_leaking_word(): void
+    {
+        $word = Word::factory()->create(['word' => 'Banana', 'difficulty' => WordDifficulty::Easy]);
+        $room = Room::factory()->playing()->create(['round_duration' => 60]);
+        $drawer = Player::factory()->for($room)->host()->create(['session_token' => 'rt_d', 'avatar' => '🎨']);
+        $guesser = Player::factory()->for($room)->create(['session_token' => 'rt_g', 'avatar' => '🦊']);
+
+        Round::factory()->create([
+            'room_id' => $room->id,
+            'drawer_id' => $drawer->id,
+            'word_id' => $word->id,
+            'status' => RoundStatus::Drawing,
+            'start_time' => now(),
+            'end_time' => now()->addSeconds(50),
+        ]);
+
+        // 1. Standard chat echoes client_id, avatar, and timestamp_ms immediately
+        $chatRes = $this->withHeaders(['X-Player-Token' => $guesser->session_token])
+            ->postJson('/api/chat/messages', [
+                'message' => 'hmm yellow?',
+                'client_id' => 'op_chat_1',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.messages.0.client_id', 'op_chat_1')
+            ->assertJsonPath('data.messages.0.message', 'hmm yellow?')
+            ->assertJsonPath('data.messages.0.type', MessageType::Chat->value)
+            ->assertJsonPath('data.messages.0.avatar', '🦊');
+        $this->assertIsInt($chatRes->json('data.messages.0.timestamp_ms'));
+
+        // 2. Close guess returns both the system hint and the guesser chat event with client_id
+        $this->withHeaders(['X-Player-Token' => $guesser->session_token])
+            ->postJson('/api/chat/messages', [
+                'message' => 'Banan',
+                'client_id' => 'op_chat_2',
+            ])
+            ->assertOk()
+            ->assertJsonCount(2, 'data.messages')
+            ->assertJsonPath('data.messages.0.message', 'is so close!')
+            ->assertJsonPath('data.messages.0.type', MessageType::System->value)
+            ->assertJsonPath('data.messages.1.message', 'Banan')
+            ->assertJsonPath('data.messages.1.client_id', 'op_chat_2');
+
+        // 3. Correct guess returns masked celebration row without leaking secret word
+        $guessRes = $this->withHeaders(['X-Player-Token' => $guesser->session_token])
+            ->postJson('/api/chat/messages', [
+                'message' => 'Banana',
+                'client_id' => 'op_chat_3',
+            ])
+            ->assertOk()
+            ->assertJsonCount(1, 'data.messages')
+            ->assertJsonPath('data.messages.0.type', MessageType::Guess->value)
+            ->assertJsonPath('data.messages.0.message', 'guessed the word correctly!')
+            ->assertJsonPath('data.messages.0.client_id', 'op_chat_3');
+        $this->assertStringNotContainsString('Banana', $guessRes->getContent());
+
+        // 4. Repeat exact word after already guessing returns empty array (never leaks word)
+        $this->withHeaders(['X-Player-Token' => $guesser->session_token])
+            ->postJson('/api/chat/messages', [
+                'message' => 'banana',
+                'client_id' => 'op_chat_4',
+            ])
+            ->assertOk()
+            ->assertJsonCount(0, 'data.messages');
+
+        // 5. Reaction endpoint returns serialized reaction payload for instant P2P broadcast
+        $this->withHeaders(['X-Player-Token' => $guesser->session_token])
+            ->postJson('/api/chat/reactions', ['emoji' => '🔥'])
+            ->assertOk()
+            ->assertJsonPath('data.reaction.type', MessageType::Reaction->value)
+            ->assertJsonPath('data.reaction.message', '🔥')
+            ->assertJsonPath('data.reaction.avatar', '🦊');
+    }
+
+    public function test_choosing_phase_shares_synchronized_deadline_with_all_players_without_leaking_options(): void
+    {
+        Word::factory()->count(4)->create(['difficulty' => WordDifficulty::Easy]);
+        Setting::setValue('choosing_duration', '12');
+
+        $room = Room::factory()->create(['status' => RoomStatus::Lobby, 'max_rounds' => 2]);
+        $host = Player::factory()->for($room)->host()->create(['turn_order' => 0, 'session_token' => 'cho_h']);
+        $guesser = Player::factory()->for($room)->create(['turn_order' => 1, 'session_token' => 'cho_g']);
+        $room->update(['host_id' => $host->id]);
+
+        $this->withHeaders(['X-Player-Token' => $host->session_token])
+            ->postJson('/api/game/start')
+            ->assertOk();
+
+        $round = Round::query()->where('room_id', $room->id)->latest('id')->firstOrFail();
+        $drawer = $round->drawer_id === $host->id ? $host : $guesser;
+        $viewer = $drawer->id === $host->id ? $guesser : $host;
+
+        $drawerSync = $this->withHeaders(['X-Player-Token' => $drawer->session_token])
+            ->postJson('/api/game/sync')
+            ->assertOk()
+            ->assertJsonPath('data.round.status', RoundStatus::Choosing->value)
+            ->assertJsonPath('data.timings.choosing_duration', 12);
+
+        $guesserSync = $this->withHeaders(['X-Player-Token' => $viewer->session_token])
+            ->postJson('/api/game/sync')
+            ->assertOk()
+            ->assertJsonPath('data.round.status', RoundStatus::Choosing->value)
+            ->assertJsonPath('data.timings.choosing_duration', 12);
+
+        $this->assertNotEmpty($drawerSync->json('data.round.options'));
+        $this->assertNull($guesserSync->json('data.round.options'));
+
+        $this->assertSame(
+            $drawerSync->json('data.round.end_timestamp_ms'),
+            $guesserSync->json('data.round.end_timestamp_ms'),
+        );
+        $this->assertIsInt($guesserSync->json('data.server_time_ms'));
+        $this->assertGreaterThan(0, (int) $guesserSync->json('data.round.time_left'));
     }
 }

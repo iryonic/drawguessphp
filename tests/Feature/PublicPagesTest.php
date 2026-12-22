@@ -133,6 +133,8 @@ class PublicPagesTest extends TestCase
             ->assertDontSee('user-scalable=no', false)
             ->assertSee('interactive-widget=resizes-content', false)
             ->assertSee('mobile-bottom-nav', false)
+            ->assertSee('game-canvas', false)
+            ->assertSee('game-canvas-live', false)
             ->assertSee('kb-dismiss-btn', false)
             ->assertSee('window.GAME_CONFIG', false)
             ->assertSee('data-color="#000000"', false)
@@ -152,7 +154,25 @@ class PublicPagesTest extends TestCase
             ->assertSee('voice-mute-btn', false)
             ->assertSee('voice-lobby-hint', false)
             ->assertSee('results-return-countdown', false)
-            ->assertSee('pwa-install-prompt', false);
+            ->assertSee('pwa-install-prompt', false)
+            ->assertSee('chat-live-badge', false)
+            ->assertSee('chat-typing-desktop', false)
+            ->assertSee('chat-scroll-btn-desktop', false)
+            ->assertSee('chat-typing-mobile', false)
+            ->assertSee('chat-scroll-btn-mobile', false)
+            ->assertSee('room-share-pill', false)
+            ->assertSee('copy-code-btn', false)
+            ->assertSee('copy-link-btn', false)
+            ->assertSee('copy-feedback-banner', false);
+
+        $swScript = (string) file_get_contents(public_path('sw.js'));
+        $this->assertStringContainsString('url.origin !== self.location.origin', $swScript);
+        $this->assertStringContainsString('.catch(() => response', $swScript);
+
+        $gameScript = (string) file_get_contents(public_path('js/game.js'));
+        $this->assertStringContainsString('if (isMe && GAME_SHOW_CONFETTI && typeof confetti === \'function\')', $gameScript);
+        $this->assertStringContainsString('function syncChoosingCountdownUI(', $gameScript);
+        $this->assertStringContainsString('syncChoosingCountdownUI(left, false);', $gameScript);
 
         $this->get('/')
             ->assertOk()

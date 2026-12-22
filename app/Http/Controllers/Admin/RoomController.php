@@ -102,6 +102,7 @@ class RoomController extends Controller
             'max_players' => ['required', 'integer', 'min:2', 'max:40'],
             'word_difficulty' => ['nullable', 'string', Rule::in(array_column(RoomDifficulty::cases(), 'value'))],
             'voice_enabled' => ['nullable', 'boolean'],
+            'allow_midgame_join' => ['nullable', 'boolean'],
         ]);
 
         $updatePayload = [
@@ -113,6 +114,10 @@ class RoomController extends Controller
 
         if ($request->exists('voice_enabled')) {
             $updatePayload['voice_enabled'] = (bool) $request->boolean('voice_enabled');
+        }
+
+        if ($request->exists('allow_midgame_join')) {
+            $updatePayload['allow_midgame_join'] = (bool) $request->boolean('allow_midgame_join');
         }
 
         $room->update($updatePayload);
@@ -139,6 +144,7 @@ class RoomController extends Controller
                 'clear_canvas' => $this->clearRoomCanvas($room),
                 'clear_chat' => $this->clearRoomChat($room),
                 'toggle_voice' => $this->toggleRoomVoice($room),
+                'toggle_midgame_join' => $this->toggleRoomMidgameJoin($room),
                 'announce' => $this->sendAnnouncement($room, (string) $request->input('announcement', '')),
                 'add_time_15' => $this->adjustRoundTimer($room, 15),
                 'add_time_30' => $this->adjustRoundTimer($room, 30),
@@ -276,6 +282,21 @@ class RoomController extends Controller
             'message' => $enable
                 ? '[ADMIN] Audio chat re-enabled for this room'
                 : '[ADMIN] Audio chat disabled for this room',
+            'type' => MessageType::System,
+            'created_at' => now(),
+        ]);
+    }
+
+    private function toggleRoomMidgameJoin(Room $room): void
+    {
+        $enable = $room->allow_midgame_join === false;
+        $room->update(['allow_midgame_join' => $enable]);
+
+        Message::query()->create([
+            'room_id' => $room->id,
+            'message' => $enable
+                ? '[ADMIN] Mid-game joining opened for this room'
+                : '[ADMIN] Mid-game joining locked for this room',
             'type' => MessageType::System,
             'created_at' => now(),
         ]);

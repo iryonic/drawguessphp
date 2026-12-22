@@ -31,6 +31,7 @@ class RoomService
         ?string $roomName = null,
         string $wordCategory = 'all',
         string|array $customWords = '',
+        bool $allowMidgameJoin = true,
     ): array {
         if (Setting::getBool('maintenance_mode', false)) {
             throw new RuntimeException(Setting::getString('maintenance_message', 'Maintenance in progress'), 503);
@@ -66,14 +67,16 @@ class RoomService
         $validCategories = array_merge(['all'], array_keys(Word::categories()));
         $cleanCategory = in_array($wordCategory, $validCategories, true) ? $wordCategory : 'all';
         $normalizedCustomWords = $this->normalizeCustomWords($customWords);
+        $midgameJoinAllowed = Setting::getBool('allow_midgame_join', true) ? $allowMidgameJoin : true;
 
-        return DB::transaction(function () use ($username, $avatar, $maxRounds, $roundDuration, $maxPlayers, $difficultyEnum, $isPublic, $cleanRoomName, $cleanCategory, $normalizedCustomWords): array {
+        return DB::transaction(function () use ($username, $avatar, $maxRounds, $roundDuration, $maxPlayers, $difficultyEnum, $isPublic, $cleanRoomName, $cleanCategory, $normalizedCustomWords, $midgameJoinAllowed): array {
             $roomCode = $this->generateUniqueRoomCode();
 
             $room = Room::query()->create([
                 'room_code' => $roomCode,
                 'status' => RoomStatus::Lobby,
                 'is_public' => $isPublic,
+                'allow_midgame_join' => $midgameJoinAllowed,
                 'room_name' => $cleanRoomName !== '' ? $cleanRoomName : null,
                 'current_round' => 1,
                 'max_rounds' => $maxRounds,
@@ -140,8 +143,9 @@ class RoomService
                 throw new RuntimeException('Room not found', 404);
             }
 
-            if ($room->status !== RoomStatus::Lobby) {
-                throw new RuntimeException('Game already in progress', 409);
+            $joinCheck = Setting::evaluateMidgameJoin($room);
+            if (! $joinCheck['allowed']) {
+                throw new RuntimeException($joinCheck['reason'], 409);
             }
 
             $playerCount = Player::query()->where('room_id', $room->id)->count();
@@ -159,6 +163,22 @@ class RoomService
                 throw new RuntimeException('Username taken in this room', 409);
             }
 
+            $isMidgame = $room->status === RoomStatus::Playing;
+            $startingScore = 0;
+            $canDraw = true;
+            $activeRoundId = null;
+
+            if ($isMidgame) {
+                $scoreMode = Setting::normalizeMidgameScoreMode(Setting::getString('midgame_initial_score_mode', 'zero'));
+                $startingScore = match ($scoreMode) {
+                    'min_player' => max(0, (int) (Player::query()->where('room_id', $room->id)->min('score') ?? 0)),
+                    'half_avg' => max(0, (int) floor(((float) (Player::query()->where('room_id', $room->id)->avg('score') ?? 0)) * 0.5)),
+                    default => 0,
+                };
+                $canDraw = Setting::getBool('midgame_allow_draw_turn', true);
+                $activeRoundId = $room->latestRound()->value('id');
+            }
+
             $maxOrder = (int) (Player::query()->where('room_id', $room->id)->max('turn_order') ?? -1);
             $token = bin2hex(random_bytes(16));
 
@@ -166,16 +186,18 @@ class RoomService
                 'room_id' => $room->id,
                 'username' => $username,
                 'avatar' => $avatar,
-                'score' => 0,
+                'score' => $startingScore,
                 'is_host' => false,
                 'turn_order' => $maxOrder + 1,
+                'can_draw' => $canDraw,
                 'last_active' => now(),
                 'session_token' => $token,
             ]);
 
             Message::query()->create([
                 'room_id' => $room->id,
-                'message' => "{$username} joined the room",
+                'round_id' => $activeRoundId,
+                'message' => $isMidgame ? "{$username} joined mid-game" : "{$username} joined the room",
                 'type' => MessageType::System,
                 'created_at' => now(),
             ]);
@@ -187,6 +209,9 @@ class RoomService
                 'player_id' => $player->id,
                 'username' => $player->username,
                 'avatar' => $player->avatar,
+                'score' => $startingScore,
+                'can_draw' => $canDraw,
+                'joined_midgame' => $isMidgame,
                 'is_host' => false,
                 'token' => $token,
             ];
@@ -205,17 +230,27 @@ class RoomService
         }
 
         $categories = Word::categories();
+        $includeMidgame = Setting::getBool('allow_midgame_join', true)
+            && Setting::getBool('midgame_show_in_public_lobby', true)
+            && Setting::normalizeMidgameVisibility(Setting::getString('midgame_join_visibility', 'all')) !== 'private_only';
 
         return Room::query()
             ->where('is_public', true)
-            ->where('status', RoomStatus::Lobby)
+            ->whereIn('status', $includeMidgame ? [RoomStatus::Lobby, RoomStatus::Playing] : [RoomStatus::Lobby])
             ->with('host:id,username,avatar')
             ->withCount('players')
             ->orderByDesc('players_count')
             ->orderByDesc('created_at')
             ->limit(25)
             ->get()
-            ->filter(static fn (Room $r): bool => $r->players_count > 0 && $r->players_count < max(2, $r->max_players))
+            ->filter(static function (Room $r): bool {
+                if ($r->players_count <= 0 || $r->players_count >= max(2, $r->max_players)) {
+                    return false;
+                }
+
+                return $r->status === RoomStatus::Lobby || Setting::canShowMidgameRoomInPublicList($r);
+            })
+            ->sortByDesc(static fn (Room $r): int => ($r->status === RoomStatus::Lobby ? 1000000 : 0) + ($r->players_count * 100))
             ->map(static function (Room $r) use ($categories): array {
                 $hostName = $r->host?->username ?? 'Host';
                 $cat = $r->word_category ?: 'all';
@@ -223,6 +258,9 @@ class RoomService
                 return [
                     'room_code' => $r->room_code,
                     'room_name' => $r->room_name ?: "{$hostName}'s Room",
+                    'status' => $r->status->value,
+                    'is_playing' => $r->status === RoomStatus::Playing,
+                    'current_round' => (int) $r->current_round,
                     'host_name' => $hostName,
                     'host_avatar' => $r->host?->avatar ?? '🎨',
                     'players_count' => (int) $r->players_count,
@@ -241,7 +279,7 @@ class RoomService
     }
 
     /**
-     * Join an available public lobby or spin up a fresh public lobby when none await.
+     * Join an available public lobby or open in-progress room, or spin up a fresh public lobby when none await.
      *
      * @return array<string, mixed>
      */
@@ -259,16 +297,24 @@ class RoomService
             throw new RuntimeException('Username contains restricted words', 422);
         }
 
+        $includeMidgame = Setting::getBool('allow_midgame_join', true)
+            && Setting::getBool('midgame_show_in_public_lobby', true)
+            && Setting::normalizeMidgameVisibility(Setting::getString('midgame_join_visibility', 'all')) !== 'private_only';
+
         $candidates = Room::query()
             ->where('is_public', true)
-            ->where('status', RoomStatus::Lobby)
+            ->whereIn('status', $includeMidgame ? [RoomStatus::Lobby, RoomStatus::Playing] : [RoomStatus::Lobby])
             ->withCount('players')
             ->orderByDesc('players_count')
             ->orderBy('created_at')
-            ->get();
+            ->get()
+            ->sortByDesc(static fn (Room $r): int => ($r->status === RoomStatus::Lobby ? 1000000 : 0) + ($r->players_count * 100));
 
         foreach ($candidates as $candidate) {
             if ($candidate->players_count <= 0 || $candidate->players_count >= max(2, $candidate->max_players)) {
+                continue;
+            }
+            if ($candidate->status === RoomStatus::Playing && ! Setting::canShowMidgameRoomInPublicList($candidate)) {
                 continue;
             }
 

@@ -14,6 +14,7 @@
     $defaultDurationSelection = in_array($defDuration, $durationChoices, true) ? $defDuration : ($durationChoices[0] ?? 60);
     $wordCategories = \App\Models\Word::categories();
     $allowPublicRooms = ($settings['allow_public_rooms'] ?? '1') === '1';
+    $allowMidgameJoinGlobal = ($settings['allow_midgame_join'] ?? '1') === '1';
 
     $rawPresets = $maxPlayersCap <= 10
         ? [4, 6, 8, $maxPlayersCap]
@@ -66,6 +67,24 @@
                 </div>
             @endif
             <input type="hidden" id="crs-is-public" value="0">
+
+            @if($allowMidgameJoinGlobal)
+                <!-- Mid-Game Joining Policy -->
+                <div id="crs-midgame-section" class="space-y-2">
+                    <label class="block text-[11px] font-black text-ink/70 uppercase tracking-wider px-0.5">Mid-Game Joining</label>
+                    <div class="grid grid-cols-2 gap-2">
+                        <button type="button" onclick="setMidgameJoin('1')" class="modal-midgame-opt btn-pop py-2 px-3 rounded-xl font-black border-2 text-xs flex items-center justify-center gap-1.5" data-val="1" data-active-bg="bg-pop-green">
+                            <x-icon name="users" class="w-3.5 h-3.5 shrink-0" />
+                            <span>Open Mid-Game</span>
+                        </button>
+                        <button type="button" onclick="setMidgameJoin('0')" class="modal-midgame-opt btn-pop py-2 px-3 rounded-xl font-black border-2 text-xs flex items-center justify-center gap-1.5" data-val="0" data-active-bg="bg-pop-yellow">
+                            <x-icon name="lock" class="w-3.5 h-3.5 shrink-0" />
+                            <span>Lock Once Started</span>
+                        </button>
+                    </div>
+                </div>
+            @endif
+            <input type="hidden" id="crs-allow-midgame" value="{{ $allowMidgameJoinGlobal ? '1' : '0' }}">
 
             <!-- Word Difficulty Mode -->
             <div class="space-y-2">
@@ -175,6 +194,7 @@
     const modalContent = document.getElementById('create-modal-content');
     const MAX_PLAYERS_CAP = {{ $maxPlayersCap }};
     const PUBLIC_ROOMS_ENABLED = @json($allowPublicRooms);
+    const MIDGAME_JOIN_ENABLED = @json($allowMidgameJoinGlobal);
     const difficultyDescriptions = {
         mixed: 'Draws from Easy, Medium, and Hard words at random.',
         easy: 'Easy words only — great for quick casual warmups.',
@@ -244,6 +264,13 @@
         try { sfx.play('pop'); } catch (e) {}
     }
 
+    function setMidgameJoin(v) {
+        const el = document.getElementById('crs-allow-midgame');
+        if (el) el.value = String(v);
+        updateOptionStyles();
+        try { sfx.play('pop'); } catch (e) {}
+    }
+
     function toggleCustomWordsBox() {
         const wrap = document.getElementById('crs-custom-wrap');
         if (!wrap) return;
@@ -287,6 +314,7 @@
         const diff = document.getElementById('crs-difficulty').value || 'mixed';
         const players = document.getElementById('crs-players').value || '8';
         const isPublic = document.getElementById('crs-is-public')?.value === '1';
+        const allowMidgame = document.getElementById('crs-allow-midgame')?.value === '1';
         const catEl = document.getElementById('crs-category');
         const catVal = catEl ? catEl.value : 'all';
         const customRaw = (document.getElementById('crs-custom-words')?.value || '').trim();
@@ -296,6 +324,7 @@
         styleSelectorGroup('.modal-players-opt', players, 'bg-pop-orange');
         styleSelectorGroup('.modal-diff-opt', diff, 'bg-pop-yellow');
         styleSelectorGroup('.modal-vis-opt', isPublic ? '1' : '0', 'bg-pop-yellow');
+        styleSelectorGroup('.modal-midgame-opt', allowMidgame ? '1' : '0', 'bg-pop-green');
 
         const badgeEl = document.getElementById('crs-diff-badge');
         if (badgeEl) badgeEl.textContent = diff;

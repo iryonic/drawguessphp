@@ -236,11 +236,37 @@
                             {{ $dashVoiceLabel }}
                         </span>
                     </div>
+                    @php
+                        $dashMidgameEnabled = ($settings['allow_midgame_join'] ?? '1') === '1';
+                        $dashMidgameVis = $settings['midgame_join_visibility'] ?? 'all';
+                        $dashMidgameLabel = !$dashMidgameEnabled
+                            ? 'Disabled'
+                            : match ($dashMidgameVis) {
+                                'public_only' => 'Public Only',
+                                'private_only' => 'Private Only',
+                                default => 'All Rooms',
+                            };
+                    @endphp
+                    <div class="flex justify-between">
+                        <span class="text-gray-600">Mid-game joining</span>
+                        <span class="font-bold {{ $dashMidgameEnabled ? 'text-green-700' : 'text-red-700' }}">
+                            {{ $dashMidgameLabel }}
+                        </span>
+                    </div>
                     <div class="flex justify-between">
                         <span class="text-gray-600">Active IP lockouts</span>
                         <span class="font-mono font-bold tabular-nums">{{ $lockout_count }}</span>
                     </div>
                 </div>
+
+                <form method="POST" action="{{ route('admin.settings.midgame-toggle') }}">
+                    @csrf
+                    <input type="hidden" name="enabled" value="{{ $dashMidgameEnabled ? '0' : '1' }}">
+                    <button type="submit" class="w-full studio-btn {{ $dashMidgameEnabled ? 'bg-pop-yellow hover:bg-yellow-300' : 'bg-pop-green hover:bg-green-300' }} text-ink font-bold py-2.5 px-4 text-xs flex items-center justify-center gap-2">
+                        <x-icon name="users" class="w-3.5 h-3.5 shrink-0" />
+                        <span>{{ $dashMidgameEnabled ? 'Disable Mid-Game Join Globally' : 'Enable Mid-Game Join Globally' }}</span>
+                    </button>
+                </form>
 
                 <form method="POST" action="{{ route('admin.settings.voice-toggle') }}">
                     @csrf

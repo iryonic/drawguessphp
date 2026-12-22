@@ -224,6 +224,7 @@ class GameStateService
             Player::query()->whereKey($pid)->update([
                 'turn_order' => $index,
                 'score' => 0,
+                'can_draw' => true,
             ]);
         }
 
@@ -483,10 +484,18 @@ class GameStateService
             ->where('room_id', $room->id)
             ->orderBy('turn_order')
             ->orderBy('id')
-            ->get(['id', 'turn_order']);
+            ->get(['id', 'turn_order', 'can_draw']);
 
         if ($players->isEmpty()) {
             return;
+        }
+
+        $eligibleDrawers = $players
+            ->filter(static fn (Player $p): bool => $p->can_draw !== false)
+            ->values();
+
+        if ($eligibleDrawers->isEmpty()) {
+            $eligibleDrawers = $players;
         }
 
         $lastRound = Round::query()
@@ -495,7 +504,7 @@ class GameStateService
             ->latest('id')
             ->first();
 
-        $nextDrawer = $players->first();
+        $nextDrawer = $eligibleDrawers->first();
         $nextRoundNumber = 1;
 
         if ($lastRound) {
@@ -505,14 +514,14 @@ class GameStateService
             }
 
             $nextPlayer = $lastOrder !== null
-                ? $players->first(static fn (Player $p): bool => $p->turn_order > $lastOrder)
+                ? $eligibleDrawers->first(static fn (Player $p): bool => $p->turn_order > $lastOrder)
                 : null;
 
             if ($nextPlayer) {
                 $nextDrawer = $nextPlayer;
                 $nextRoundNumber = max(1, (int) $lastRound->round_number);
             } else {
-                $nextDrawer = $players->first();
+                $nextDrawer = $eligibleDrawers->first();
                 $nextRoundNumber = ((int) $lastRound->round_number) + 1;
             }
         }
@@ -651,13 +660,14 @@ class GameStateService
         $players = Player::query()
             ->where('room_id', $roomId)
             ->orderByDesc('score')
-            ->get(['id', 'username', 'avatar', 'score', 'is_host', 'voice_joined', 'voice_muted'])
+            ->get(['id', 'username', 'avatar', 'score', 'is_host', 'can_draw', 'voice_joined', 'voice_muted'])
             ->map(static fn (Player $p): array => [
                 'id' => $p->id,
                 'username' => $p->username,
                 'avatar' => $p->avatar,
                 'score' => $p->score,
                 'is_host' => $p->is_host,
+                'can_draw' => $p->can_draw !== false,
                 'is_me' => $p->id === $playerId,
                 'voice_joined' => (bool) $p->voice_joined,
                 'voice_muted' => (bool) $p->voice_muted,
@@ -751,6 +761,7 @@ class GameStateService
                 'has_custom_words' => ! empty($room->customWordList()),
                 'status' => $room->status->value,
                 'voice_enabled' => $room->voice_enabled !== false,
+                'allow_midgame_join' => $room->allow_midgame_join !== false,
                 'created_at' => $room->created_at?->toDateTimeString(),
             ],
             'players' => $players,
@@ -768,6 +779,7 @@ class GameStateService
                 'voice_chat_enabled' => Setting::isVoiceChatEnabled() && $room->voice_enabled !== false,
                 'voice_chat_scope' => $room->voice_enabled === false ? 'disabled' : Setting::effectiveVoiceChatScope(),
                 'voice_allowed_now' => Setting::isVoiceChatAllowedForRoom($room),
+                'midgame_join_allowed_now' => Setting::evaluateMidgameJoin($room)['allowed'],
             ]),
             'gallery' => $isMatchComplete ? $this->buildGalleryPayload($roomId) : [],
         ];

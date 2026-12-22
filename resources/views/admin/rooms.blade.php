@@ -133,8 +133,13 @@
                                     <div class="font-mono text-xs font-bold text-ink tabular-nums">
                                         Round {{ $room->current_round }}/{{ $room->max_rounds }} &middot; {{ $room->round_duration }}s
                                     </div>
-                                    <div class="w-24 h-1.5 bg-gray-100 rounded-full overflow-hidden border border-ink/20 mt-1">
-                                        <div class="h-full bg-pop-pink" style="width: {{ min(100, ($room->current_round / max(1, $room->max_rounds)) * 100) }}%"></div>
+                                    <div class="flex items-center gap-2 mt-1">
+                                        <div class="w-24 h-1.5 bg-gray-100 rounded-full overflow-hidden border border-ink/20">
+                                            <div class="h-full bg-pop-pink" style="width: {{ min(100, ($room->current_round / max(1, $room->max_rounds)) * 100) }}%"></div>
+                                        </div>
+                                        <span class="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded border {{ $room->allow_midgame_join === false ? 'bg-gray-100 border-gray-300 text-gray-500' : 'bg-pop-blue/30 border-ink/30 text-ink' }}">
+                                            {{ $room->allow_midgame_join === false ? 'Late Join Off' : 'Late Join On' }}
+                                        </span>
                                     </div>
                                 </td>
                                 <td class="px-5 py-4 text-right whitespace-nowrap">

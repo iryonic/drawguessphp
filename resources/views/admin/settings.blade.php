@@ -118,6 +118,67 @@
                 </div>
             </div>
 
+            <!-- Mid-Game / Late Join Rules -->
+            <div class="studio-card p-6 space-y-4">
+                <div>
+                    <h2 class="text-base font-bold">Mid-Game / Late Join Controls</h2>
+                    <p class="text-xs text-gray-500">Control whether new players can enter matches after gameplay starts, room eligibility, turn inclusion, and starting points</p>
+                </div>
+
+                <label class="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-pop-blue/15 border-2 border-ink cursor-pointer select-none">
+                    <div>
+                        <div class="text-sm font-bold">Allow New Players to Join Mid-Game</div>
+                        <div class="text-xs text-gray-700">When enabled, late joiners can enter active rounds with live canvas stroke catch-up &amp; chat history</div>
+                    </div>
+                    <input type="checkbox" name="allow_midgame_join" value="1" class="w-5 h-5 accent-ink shrink-0" {{ ($settings['allow_midgame_join'] ?? '1') === '1' ? 'checked' : '' }}>
+                </label>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label for="midgame_join_visibility" class="block text-xs font-semibold text-gray-600 mb-1">Eligible Room Types</label>
+                        @php $midVis = old('midgame_join_visibility', $settings['midgame_join_visibility'] ?? 'all'); @endphp
+                        <select id="midgame_join_visibility" name="midgame_join_visibility" class="studio-input w-full px-3 py-2 text-xs font-bold bg-white">
+                            <option value="all" {{ $midVis === 'all' ? 'selected' : '' }}>All Rooms (Public &amp; Private Invite)</option>
+                            <option value="public_only" {{ $midVis === 'public_only' ? 'selected' : '' }}>Public Rooms Only</option>
+                            <option value="private_only" {{ $midVis === 'private_only' ? 'selected' : '' }}>Private Invite-Code Rooms Only</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="midgame_initial_score_mode" class="block text-xs font-semibold text-gray-600 mb-1">Late Joiner Starting Score</label>
+                        @php $midScore = old('midgame_initial_score_mode', $settings['midgame_initial_score_mode'] ?? 'zero'); @endphp
+                        <select id="midgame_initial_score_mode" name="midgame_initial_score_mode" class="studio-input w-full px-3 py-2 text-xs font-bold bg-white">
+                            <option value="zero" {{ $midScore === 'zero' ? 'selected' : '' }}>0 Points (Standard Fresh Start)</option>
+                            <option value="min_player" {{ $midScore === 'min_player' ? 'selected' : '' }}>Match Lowest Active Player Score</option>
+                            <option value="half_avg" {{ $midScore === 'half_avg' ? 'selected' : '' }}>50% of Current Room Average Score</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="space-y-2.5 pt-1">
+                    <label class="flex items-center justify-between gap-3 p-3 rounded-xl bg-paper border border-ink/30 cursor-pointer">
+                        <div>
+                            <div class="text-sm font-semibold">Show Active Public Matches in Lobby Browser &amp; Quick Play</div>
+                            <div class="text-[11px] text-gray-600">Allows solo visitors to discover and jump straight into live public matches with open slots</div>
+                        </div>
+                        <input type="checkbox" name="midgame_show_in_public_lobby" value="1" class="w-4 h-4 accent-ink shrink-0" {{ ($settings['midgame_show_in_public_lobby'] ?? '1') === '1' ? 'checked' : '' }}>
+                    </label>
+                    <label class="flex items-center justify-between gap-3 p-3 rounded-xl bg-paper border border-ink/30 cursor-pointer">
+                        <div>
+                            <div class="text-sm font-semibold">Allow Joining During the Final Round</div>
+                            <div class="text-[11px] text-gray-600">When unchecked, rooms automatically lock late entries once the final round starts</div>
+                        </div>
+                        <input type="checkbox" name="midgame_allow_final_round" value="1" class="w-4 h-4 accent-ink shrink-0" {{ ($settings['midgame_allow_final_round'] ?? '1') === '1' ? 'checked' : '' }}>
+                    </label>
+                    <label class="flex items-center justify-between gap-3 p-3 rounded-xl bg-paper border border-ink/30 cursor-pointer">
+                        <div>
+                            <div class="text-sm font-semibold">Include Late Joiners in Drawing Turn Rotation</div>
+                            <div class="text-[11px] text-gray-600">When unchecked, late joiners participate as Guess-Only until the next full match starts</div>
+                        </div>
+                        <input type="checkbox" name="midgame_allow_draw_turn" value="1" class="w-4 h-4 accent-ink shrink-0" {{ ($settings['midgame_allow_draw_turn'] ?? '1') === '1' ? 'checked' : '' }}>
+                    </label>
+                </div>
+            </div>
+
             <!-- Turn Timers & Gameplay Features -->
             <div class="studio-card p-6 space-y-4">
                 <div>

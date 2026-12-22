@@ -109,6 +109,12 @@ class Setting extends Model
             'max_rooms' => '100',
             'allow_room_creation' => '1',
             'allow_public_rooms' => '1',
+            'allow_midgame_join' => '1',
+            'midgame_join_visibility' => 'all',
+            'midgame_show_in_public_lobby' => '1',
+            'midgame_allow_final_round' => '1',
+            'midgame_allow_draw_turn' => '1',
+            'midgame_initial_score_mode' => 'zero',
             'default_max_rounds' => '3',
             'default_round_duration' => '60',
             'min_round_duration' => '15',
@@ -491,6 +497,83 @@ class Setting extends Model
         };
     }
 
+    public static function normalizeMidgameVisibility(?string $mode): string
+    {
+        return match (strtolower(trim((string) $mode))) {
+            'public_only' => 'public_only',
+            'private_only' => 'private_only',
+            default => 'all',
+        };
+    }
+
+    public static function normalizeMidgameScoreMode(?string $mode): string
+    {
+        return match (strtolower(trim((string) $mode))) {
+            'min_player' => 'min_player',
+            'half_avg' => 'half_avg',
+            default => 'zero',
+        };
+    }
+
+    /**
+     * Evaluate whether a new player may join this room right now.
+     *
+     * @return array{allowed: bool, reason: string}
+     */
+    public static function evaluateMidgameJoin(Room $room): array
+    {
+        if ($room->status === RoomStatus::Lobby) {
+            return ['allowed' => true, 'reason' => ''];
+        }
+
+        if ($room->status !== RoomStatus::Playing) {
+            return ['allowed' => false, 'reason' => 'Match has already finished'];
+        }
+
+        if (! static::getBool('allow_midgame_join', true)) {
+            return ['allowed' => false, 'reason' => 'Mid-game joining is disabled by administrator'];
+        }
+
+        if ($room->allow_midgame_join === false) {
+            return ['allowed' => false, 'reason' => 'Mid-game joining is locked for this room'];
+        }
+
+        $visibility = static::normalizeMidgameVisibility(static::getString('midgame_join_visibility', 'all'));
+        if ($visibility === 'public_only' && ! $room->is_public) {
+            return ['allowed' => false, 'reason' => 'Mid-game joining is only enabled for Public rooms'];
+        }
+        if ($visibility === 'private_only' && $room->is_public) {
+            return ['allowed' => false, 'reason' => 'Mid-game joining is only enabled for Private rooms'];
+        }
+
+        if (! static::getBool('midgame_allow_final_round', true)) {
+            $maxRounds = max(1, (int) $room->max_rounds);
+            $currentRound = max(1, (int) $room->current_round);
+            if ($currentRound >= $maxRounds) {
+                return ['allowed' => false, 'reason' => 'Mid-game joining closes once the final round begins'];
+            }
+        }
+
+        return ['allowed' => true, 'reason' => ''];
+    }
+
+    public static function canShowMidgameRoomInPublicList(Room $room): bool
+    {
+        if (! $room->is_public || $room->status !== RoomStatus::Playing) {
+            return false;
+        }
+
+        if (! static::getBool('allow_public_rooms', true)) {
+            return false;
+        }
+
+        if (! static::getBool('midgame_show_in_public_lobby', true)) {
+            return false;
+        }
+
+        return static::evaluateMidgameJoin($room)['allowed'];
+    }
+
     /**
      * Decode validated ICE / STUN / TURN server entries with reliable public STUN fallback.
      *
@@ -550,6 +633,7 @@ class Setting extends Model
 
         $payload = [
             'skip_turn_enabled' => static::getBool('skip_turn_enabled', true),
+            'allow_midgame_join' => static::getBool('allow_midgame_join', true),
             'reactions_enabled' => static::getBool('reactions_enabled', true),
             'hints_enabled' => static::getBool('hints_enabled', true),
             'chat_sfx_mode' => $chatMode,

@@ -20,6 +20,7 @@ class Room extends Model
 
     protected $attributes = [
         'voice_enabled' => true,
+        'allow_midgame_join' => true,
     ];
 
     protected $fillable = [
@@ -37,6 +38,7 @@ class Room extends Model
         'status',
         'is_public',
         'voice_enabled',
+        'allow_midgame_join',
         'room_name',
         'created_at',
     ];
@@ -59,6 +61,7 @@ class Room extends Model
             'status' => RoomStatus::class,
             'is_public' => 'boolean',
             'voice_enabled' => 'boolean',
+            'allow_midgame_join' => 'boolean',
             'created_at' => 'datetime',
         ];
     }
