@@ -181,6 +181,7 @@ class PublicPagesTest extends TestCase
         $this->assertStringContainsString('function toggleVoiceGuess(', $gameScript);
         $this->assertStringContainsString('function normalizeSpokenGuess(', $gameScript);
         $this->assertStringContainsString('function pickBestSpokenAlternative(', $gameScript);
+        $this->assertStringContainsString('onclick="kickPlayerAction(Number(this.dataset.kickId), this.dataset.kickName)"', $gameScript);
 
         $voiceScript = (string) file_get_contents(public_path('js/voice.js'));
         $this->assertStringContainsString('setDictationPrivacyMute(', $voiceScript);
@@ -220,5 +221,30 @@ class PublicPagesTest extends TestCase
             ->assertDontSee('Open Public Rooms')
             ->assertDontSee('crs-visibility-section', false)
             ->assertDontSee('Room Visibility');
+    }
+
+    public function test_missing_custom_audio_assets_fall_back_safely_without_404_urls(): void
+    {
+        Setting::setValue('sfx_cue_tick_url', 'assets/sfx/tick_missing_999.mp3');
+        Setting::setValue('results_music_url', 'assets/music/results_missing_999.mp3');
+
+        $this->getJson('/api/settings')
+            ->assertOk()
+            ->assertJsonPath('data.settings.sfx_cue_tick_url', '')
+            ->assertJsonPath('data.settings.results_music_url', 'assets/music/results_celebration.wav');
+
+        $liveConfig = Setting::liveFeatureConfig();
+        $this->assertSame('', $liveConfig['sfx_cue_tick_url']);
+        $this->assertSame('assets/music/results_celebration.wav', $liveConfig['results_music_url']);
+
+        $this->get('/room/DEMO1')
+            ->assertOk()
+            ->assertDontSee('tick_missing_999.mp3', false)
+            ->assertDontSee('results_missing_999.mp3', false)
+            ->assertSee('results_celebration.wav', false);
+
+        $soundsScript = (string) file_get_contents(public_path('js/sounds.js'));
+        $this->assertStringContainsString('this.brokenAudioUrls = new Set()', $soundsScript);
+        $this->assertStringContainsString('this.triggerSynth(cue, cfg, volume)', $soundsScript);
     }
 }

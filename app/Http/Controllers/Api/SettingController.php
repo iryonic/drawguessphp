@@ -23,6 +23,19 @@ class SettingController extends Controller
             $settings['voice_ice_servers_json'],
         );
 
+        $settings['lobby_music_url'] = Setting::resolveExistingAudioAsset(
+            $settings['lobby_music_url'] ?? '',
+            'assets/music/lobby_1771165382.mp3',
+        );
+        $settings['results_music_url'] = Setting::resolveExistingAudioAsset(
+            $settings['results_music_url'] ?? '',
+            'assets/music/results_celebration.wav',
+        );
+        foreach (array_keys(Setting::soundCues()) as $cueKey) {
+            $key = "sfx_cue_{$cueKey}_url";
+            $settings[$key] = Setting::resolveExistingAudioAsset($settings[$key] ?? '', '');
+        }
+
         return $this->successResponse([
             'settings' => $settings,
         ]);

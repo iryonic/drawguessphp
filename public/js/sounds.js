@@ -12,6 +12,7 @@ class SoundManager {
         this.resultsUnlockHandler = null;
         this.config = null;
         this.activeClips = {};
+        this.brokenAudioUrls = new Set();
         this.chatSfxMuted = false;
         try {
             this.chatSfxMuted = localStorage.getItem('dg_chat_sfx_muted') === '1';
@@ -148,10 +149,14 @@ class SoundManager {
 
         const customUrl = String(cfg[`sfx_cue_${cue}_url`] || '').trim();
         if (customUrl !== '') {
-            this.playCustomClip(cue, customUrl, combinedScale);
+            this.playCustomClip(cue, customUrl, combinedScale, cfg);
             return;
         }
 
+        this.triggerSynth(cue, cfg, combinedScale);
+    }
+
+    triggerSynth(cue, cfg = null, combinedScale = 0.8) {
         this.init();
         if (this.ctx && this.ctx.state === 'suspended') {
             this.ctx.resume().then(() => this.trigger(cue, cfg, combinedScale)).catch(() => { });
@@ -160,23 +165,49 @@ class SoundManager {
         }
     }
 
-    playCustomClip(cue, rawUrl, volume) {
+    resolveAudioUrl(rawUrl) {
+        const root = typeof APP_ROOT !== 'undefined' ? APP_ROOT : '/';
+        return /^https?:\/\//i.test(rawUrl) ? rawUrl : (root + String(rawUrl || '').replace(/^\/+/, ''));
+    }
+
+    playCustomClip(cue, rawUrl, volume, cfg = null) {
         try {
+            const resolvedUrl = this.resolveAudioUrl(rawUrl);
+            if (!resolvedUrl || this.brokenAudioUrls.has(resolvedUrl)) {
+                this.triggerSynth(cue, cfg, volume);
+                return;
+            }
+
             this.stopCue(cue);
-            const root = typeof APP_ROOT !== 'undefined' ? APP_ROOT : '/';
-            const resolvedUrl = /^https?:\/\//i.test(rawUrl) ? rawUrl : (root + rawUrl.replace(/^\/+/, ''));
             const audio = new Audio(resolvedUrl);
             audio.volume = this.clamp01(volume, 0.8);
             this.activeClips[cue] = audio;
+
+            let fellBack = false;
+            const handleBroken = () => {
+                if (fellBack) return;
+                fellBack = true;
+                this.brokenAudioUrls.add(resolvedUrl);
+                if (this.activeClips[cue] === audio) {
+                    delete this.activeClips[cue];
+                }
+                this.triggerSynth(cue, cfg, volume);
+            };
+
+            audio.addEventListener('error', handleBroken, { once: true });
             audio.addEventListener('ended', () => {
                 if (this.activeClips[cue] === audio) {
                     delete this.activeClips[cue];
                 }
             });
-            audio.play().catch(err => {
-                console.warn(`SFX clip play failed for ${cue}:`, err);
+            audio.play().catch(() => {
+                if (audio.error || audio.networkState === 3) {
+                    handleBroken();
+                }
             });
-        } catch (e) { }
+        } catch (e) {
+            this.triggerSynth(cue, cfg, volume);
+        }
     }
 
     stopCue(name) {
@@ -246,8 +277,8 @@ class SoundManager {
 
         const url = this.config.lobby_music_url;
         if (!url) return;
-        const root = typeof APP_ROOT !== 'undefined' ? APP_ROOT : '/';
-        const fullUrl = /^https?:\/\//i.test(url) ? url : (root + url.replace(/^\/+/, ''));
+        const fullUrl = this.resolveAudioUrl(url);
+        if (!fullUrl || this.brokenAudioUrls.has(fullUrl)) return;
 
         if (this.bgm) {
             if (this.bgmUrl !== fullUrl) {
@@ -262,14 +293,16 @@ class SoundManager {
         this.bgm = new Audio(fullUrl);
         this.bgm.loop = true;
         this.bgm.volume = this.clamp01(this.config.music_volume, 0.3);
+        this.bgm.addEventListener('error', () => {
+            this.brokenAudioUrls.add(fullUrl);
+            this.stopBGM();
+        }, { once: true });
 
         if (this.ctx && this.ctx.state === 'suspended') {
             this.ctx.resume().catch(() => { });
         }
 
-        this.bgm.play().catch(e => {
-            console.warn("BGM play blocked or failed", e);
-        });
+        this.bgm.play().catch(() => { });
     }
 
     stopBGM() {
@@ -291,9 +324,16 @@ class SoundManager {
         this.stopBGM();
         this.resultsBgmDesired = true;
 
-        const rawUrl = String(cfg.results_music_url || 'assets/music/results_celebration.wav').trim() || 'assets/music/results_celebration.wav';
-        const root = typeof APP_ROOT !== 'undefined' ? APP_ROOT : '/';
-        const fullUrl = /^https?:\/\//i.test(rawUrl) ? rawUrl : (root + rawUrl.replace(/^\/+/, ''));
+        const defaultPath = 'assets/music/results_celebration.wav';
+        const rawUrl = String(cfg.results_music_url || defaultPath).trim() || defaultPath;
+        let fullUrl = this.resolveAudioUrl(rawUrl);
+        const defaultFullUrl = this.resolveAudioUrl(defaultPath);
+        if (this.brokenAudioUrls.has(fullUrl)) {
+            if (fullUrl === defaultFullUrl || this.brokenAudioUrls.has(defaultFullUrl)) {
+                return;
+            }
+            fullUrl = defaultFullUrl;
+        }
         const vol = this.clamp01(cfg.results_music_volume, 0.45);
 
         if (this.resultsBgm && this.resultsBgmUrl === fullUrl) {
@@ -311,12 +351,24 @@ class SoundManager {
         audio.volume = vol;
         this.resultsBgm = audio;
 
+        audio.addEventListener('error', () => {
+            this.brokenAudioUrls.add(fullUrl);
+            if (this.resultsBgm === audio) {
+                this.clearResultsBgmInstance();
+                if (fullUrl !== defaultFullUrl && !this.brokenAudioUrls.has(defaultFullUrl) && this.resultsBgmDesired) {
+                    this.startResultsMusic();
+                }
+            }
+        }, { once: true });
+
         if (this.ctx && this.ctx.state === 'suspended') {
             this.ctx.resume().catch(() => { });
         }
 
         audio.play().catch(() => {
-            this.attachResultsUnlockRetry();
+            if (!audio.error && audio.networkState !== 3) {
+                this.attachResultsUnlockRetry();
+            }
         });
     }
 

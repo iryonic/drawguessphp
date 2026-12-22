@@ -26,7 +26,7 @@
                 'skipTurnEnabled' => ($settings['skip_turn_enabled'] ?? '1') === '1',
                 'chatSfxMode' => \App\Models\Setting::normalizeChatSfxMode((string) ($settings['chat_sfx_mode'] ?? 'enabled')),
                 'resultsMusicEnabled' => ($settings['results_music_enabled'] ?? '1') === '1',
-                'resultsMusicUrl' => (string) ($settings['results_music_url'] ?? 'assets/music/results_celebration.wav'),
+                'resultsMusicUrl' => \App\Models\Setting::resolveExistingAudioAsset((string) ($settings['results_music_url'] ?? 'assets/music/results_celebration.wav'), 'assets/music/results_celebration.wav'),
                 'resultsMusicVolume' => (float) ($settings['results_music_volume'] ?? 0.45),
                 'resultsCountdownSeconds' => max(5, min(180, (int) ($settings['results_countdown_seconds'] ?? 15))),
                 'voiceEnabled' => \App\Models\Setting::isVoiceChatEnabled() && (! isset($room) || $room === null || $room->voice_enabled !== false),

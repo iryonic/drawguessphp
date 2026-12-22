@@ -650,6 +650,33 @@ class Setting extends Model
     }
 
     /**
+     * Ensure local audio asset paths actually exist on disk before exposing them to clients,
+     * falling back cleanly to defaults (or empty for WebAudio synth) if missing on the host.
+     */
+    public static function resolveExistingAudioAsset(?string $rawUrl, string $fallback = ''): string
+    {
+        $trimmed = trim((string) $rawUrl);
+        if ($trimmed === '') {
+            return $fallback !== '' && is_file(public_path(ltrim($fallback, '/')))
+                ? ltrim($fallback, '/')
+                : '';
+        }
+
+        if (preg_match('/^https?:\/\//i', $trimmed)) {
+            return $trimmed;
+        }
+
+        $relative = ltrim((string) preg_replace('#^/+#', '', $trimmed), '/');
+        if ($relative !== '' && is_file(public_path($relative))) {
+            return $relative;
+        }
+
+        return $fallback !== '' && is_file(public_path(ltrim($fallback, '/')))
+            ? ltrim($fallback, '/')
+            : '';
+    }
+
+    /**
      * Build sanitized live gameplay, audio, and feature settings synchronized with active game rooms.
      *
      * @return array<string, mixed>
@@ -669,11 +696,17 @@ class Setting extends Model
             'sfx_volume' => static::getString('sfx_volume', '0.8'),
             'sfx_profile' => static::getString('sfx_profile', 'playful'),
             'lobby_music_enabled' => static::getString('lobby_music_enabled', '1'),
-            'lobby_music_url' => static::getString('lobby_music_url', 'assets/music/lobby_1771165382.mp3'),
+            'lobby_music_url' => static::resolveExistingAudioAsset(
+                static::getString('lobby_music_url', 'assets/music/lobby_1771165382.mp3'),
+                'assets/music/lobby_1771165382.mp3',
+            ),
             'music_volume' => static::getString('music_volume', '0.3'),
             'music_play_scope' => static::getString('music_play_scope', 'breaks'),
             'results_music_enabled' => static::getBool('results_music_enabled', true),
-            'results_music_url' => static::getString('results_music_url', 'assets/music/results_celebration.wav'),
+            'results_music_url' => static::resolveExistingAudioAsset(
+                static::getString('results_music_url', 'assets/music/results_celebration.wav'),
+                'assets/music/results_celebration.wav',
+            ),
             'results_music_volume' => static::getString('results_music_volume', '0.45'),
             'results_music_mode' => static::getString('results_music_mode', 'pause_bgm'),
             'results_countdown_seconds' => max(5, min(180, static::getInt('results_countdown_seconds', 15))),
@@ -691,7 +724,10 @@ class Setting extends Model
             $payload["sfx_cue_{$cueKey}_enabled"] = $cueKey === 'chat'
                 ? ($chatCueAllowed ? '1' : '0')
                 : static::getString("sfx_cue_{$cueKey}_enabled", '1');
-            $payload["sfx_cue_{$cueKey}_url"] = static::getString("sfx_cue_{$cueKey}_url", '');
+            $payload["sfx_cue_{$cueKey}_url"] = static::resolveExistingAudioAsset(
+                static::getString("sfx_cue_{$cueKey}_url", ''),
+                '',
+            );
             $payload["sfx_cue_{$cueKey}_volume"] = static::getString("sfx_cue_{$cueKey}_volume", $meta['default_volume']);
         }
 

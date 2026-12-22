@@ -1960,7 +1960,7 @@ function updatePlayers(players, drawerId, amHost = false) {
             const isHost = p.is_host;
             const barPct = Math.min(100, Math.round((Math.max(0, Number(p.score) || 0) / maxScore) * 100));
             const kickBtn = (amHost && !isMe)
-                ? `<button type="button" onclick="kickPlayerAction(${Number(p.id)}, ${JSON.stringify(String(p.username || 'Player'))})" title="Kick player" aria-label="Kick ${escapeHTML(p.username)}" class="shrink-0 w-6 h-6 rounded-md border border-ink/40 bg-red-50 hover:bg-pop-red text-ink font-black text-xs flex items-center justify-center">&times;</button>`
+                ? `<button type="button" data-kick-id="${Number(p.id)}" data-kick-name="${escapeHTML(p.username || 'Player')}" onclick="kickPlayerAction(Number(this.dataset.kickId), this.dataset.kickName)" title="Kick player" aria-label="Kick ${escapeHTML(p.username || 'Player')}" class="shrink-0 w-6 h-6 rounded-md border border-ink/40 bg-red-50 hover:bg-pop-red text-ink font-black text-xs flex items-center justify-center">&times;</button>`
                 : '';
             const voiceBadge = (window.voiceChat && typeof window.voiceChat.renderPlayerBadge === 'function')
                 ? window.voiceChat.renderPlayerBadge(p)
