@@ -631,7 +631,6 @@ class VoiceChatManager {
                 joinBtn.title = this.joined
                     ? 'Leave audio chat'
                     : (this.allowedNow ? 'Join room audio chat' : this.phaseRestrictionMessage());
-                    pus
             }
         }
 
